@@ -1,0 +1,4 @@
+.poster .tile {
+  --accent-wash: color-mix(in srgb, var(--accent) var(--accent-opacity), transparent);
+}
+.poster .tag { display: inline-block; padding: .3cqw .5cqw; background: var(--ink); color: var(--paper); }

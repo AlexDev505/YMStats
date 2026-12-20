@@ -1,0 +1,17 @@
+{
+  "name": "Прилив",
+  "description": "Холодные пастельные тона, плавные волнообразные швы и скругления",
+  "palette": {
+    "colors": ["#c1ebed", "#b6d9ee", "#d0eafb", "#c5e8e0", "#e1edf6", "#b7d8f4", "#c5d8ee", "#afded7", "#c9e6f4"],
+    "accent_hues": [160, 173, 194, 208, 228]
+  },
+  "details": {
+    "patterns": ["swell", "ripples", "scales", "rings"], "accents": ["orbit", "beads"],
+    "pattern_opacity": 0.52, "accent_opacity": 0.67
+  },
+  "layout": {
+    "divider": "wave", "horizontal_jitter": 20, "vertical_jitter": 22,
+    "canvas": "#254961", "radius": 19, "thumbnail_radius": 7, "chart_radius": 7
+  },
+  "typography": {"heading_weight": 740, "heading_tracking": -0.052}
+}

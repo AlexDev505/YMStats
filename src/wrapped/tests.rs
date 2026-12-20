@@ -1,0 +1,213 @@
+use std::fs;
+use std::path::Path;
+
+use anyhow::Result;
+use rusqlite::Connection;
+
+use super::*;
+
+fn archive(path: &Path) -> Result<()> {
+    let db = Connection::open(path)?;
+    db.execute_batch(include_str!("../schema.sql"))?;
+    db.pragma_update(None, "application_id", i32::from_be_bytes(*b"YMST"))?;
+    db.pragma_update(None, "user_version", crate::SCHEMA_VERSION)?;
+    db.execute_batch(
+        "INSERT INTO tracks VALUES ('1', 'Outside the range', 30000),
+             ('2', 'First track', 60000), ('3', 'Last track', 120000);
+         INSERT INTO history_entries VALUES
+             ('a', '2026-12-08', '1', '1', NULL, NULL, '2026-12-08T01:00:00+00:00'),
+             ('b', '2026-12-09', '2', '2', NULL, NULL, '2026-12-09T01:00:00+00:00'),
+             ('c', '2026-12-15', '3', '3', NULL, NULL, '2026-12-15T01:00:00+00:00');",
+    )?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn rolling_week_includes_both_dates_and_preserves_day_order() -> Result<()> {
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    let path = dir.path().join("history.sqlite3");
+    archive(&path)?;
+    assert_eq!(crate::history_years(&path)?, [2026]);
+    let end = parse_date("2026-12-15")?;
+    let range = PosterRange::rolling_week(end)?;
+    assert_eq!(range.dates(), (parse_date("2026-12-09")?, end));
+    assert!(PosterRange::week(end, range.dates().0).is_err());
+
+    let poster = render_poster(&path, range, PosterOptions::default()).await?;
+    assert!(poster.has_data());
+    assert_eq!(poster.warning(), None);
+    let html = poster.html()?;
+    assert!(html.contains("09.12.2026 — 15.12.2026"));
+    assert!(html.contains("First track"));
+    assert!(html.contains("Last track"));
+    assert!(!html.contains("Outside the range"));
+    let wednesday = html.find(">Ср<").unwrap();
+    let tuesday = html.find(">Вт<").unwrap();
+    assert!(wednesday < tuesday);
+    let preview = poster.preview_html()?;
+    assert!(preview.contains("<iframe sandbox referrerpolicy="));
+    assert!(preview.contains("script-src &#x27;none&#x27;"));
+    assert!(preview.contains("img-src data:; font-src data:"));
+
+    let empty_year = PosterRange::calendar(Period::Year, parse_date("2025-01-01")?)?;
+    let empty = render_poster(&path, empty_year, PosterOptions::default()).await?;
+    assert!(!empty.has_data());
+    assert!(empty.html()?.contains(NO_DATA));
+    Ok(())
+}
+
+#[tokio::test]
+async fn posters_use_six_distinct_sources_and_repeat_card_angles_with_the_seed() -> Result<()> {
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    let path = dir.path().join("history.sqlite3");
+    archive(&path)?;
+    let db = Connection::open(&path)?;
+    for (index, kind, playlist_kind, playlist_uid, seed) in [
+        (0, "playlist", Some("10"), Some("100"), None),
+        (1, "playlist", Some("10"), Some("100"), None),
+        (2, "playlist", Some("20"), Some("100"), None),
+        (3, "wave", None, None, Some("track:30")),
+        (4, "wave", None, None, Some("track:40")),
+        (5, "wave", None, None, Some("playlist:100_50")),
+        (6, "wave", None, None, Some("playlist:100_60")),
+        (7, "wave", None, None, Some("playlist:100_70")),
+    ] {
+        db.execute(
+            "INSERT INTO contexts VALUES (?1, ?2, NULL, ?3, ?4, ?5)",
+            rusqlite::params![index, kind, playlist_kind, playlist_uid, seed],
+        )?;
+        for play in index..8 {
+            db.execute(
+                "INSERT INTO history_entries VALUES
+                 (?1, '2026-12-15', '3', '3', NULL, ?2, '2026-12-15T01:00:00+00:00')",
+                rusqlite::params![format!("context-{index}-{play}"), index],
+            )?;
+        }
+    }
+    drop(db);
+
+    let render = async |period, seed| {
+        let range = PosterRange::calendar(period, parse_date("2026-12-15")?)?;
+        let poster = render_poster(
+            &path,
+            range,
+            PosterOptions {
+                seed: Some(seed),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert_eq!(poster.warning(), None);
+        poster.html()
+    };
+    let week = render(Period::Week, 42).await?;
+    let source_list = week.split_once("<ul class=\"sources\">").unwrap().1;
+    let source_list = source_list.split_once("</ul>").unwrap().0;
+    assert_eq!(source_list.matches("<li ").count(), 6);
+    assert_eq!(source_list.matches(">100:10<").count(), 1);
+    assert!(source_list.contains(">100:60<"));
+    assert!(!source_list.contains(">100:70<"));
+    assert_eq!(render(Period::Week, 42).await?, week);
+    let turns = |html: &str| {
+        html.match_indices("style=\"--card-turn:")
+            .map(|(index, prefix)| {
+                html[index + prefix.len()..]
+                    .split([';', '"'])
+                    .next()
+                    .unwrap()
+                    .to_owned()
+            })
+            .filter(|angle| angle != "0deg")
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(turns(&week).len(), 7);
+    assert_ne!(turns(&render(Period::Week, 43).await?), turns(&week));
+
+    for period in [Period::Day, Period::Month, Period::Year] {
+        let poster = render(period, 42).await?;
+        let source_list = poster.split_once("<ul class=\"sources\">").unwrap().1;
+        assert_eq!(
+            source_list
+                .split_once("</ul>")
+                .unwrap()
+                .0
+                .matches("<li ")
+                .count(),
+            6
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn bad_layout_is_reported_for_its_period_and_theme_edits_are_reloaded() -> Result<()> {
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    let path = dir.path().join("history.sqlite3");
+    archive(&path)?;
+    let themes = dir.path().join("themes");
+    let theme = themes.join("custom");
+    let templates = theme.join("templates");
+    fs::create_dir_all(&templates)?;
+    fs::write(theme.join("theme.json"), r#"{"name":"Test"}"#)?;
+    fs::write(theme.join("theme.css"), ".custom-css { color: red }")?;
+    fs::write(
+        templates.join("layout-week.html"),
+        "<div class='custom-layout'>$cover $tracks $artists $activity $genres $contexts</div>",
+    )?;
+    let year_layout = templates.join("layout-year.html");
+    fs::write(
+        &year_layout,
+        "$cover $tracks $artists $activity $genres $contexts $albums $months <!-- $discoveries -->",
+    )?;
+    let options = PosterOptions {
+        themes_dir: Some(&themes),
+        style: "custom",
+        seed: Some(42),
+        ..Default::default()
+    };
+    let anchor = parse_date("2026-12-15")?;
+    let year = PosterRange::calendar(Period::Year, anchor)?;
+    let week = PosterRange::rolling_week(anchor)?;
+
+    let weekly = render_poster(&path, week, options).await?;
+    assert_eq!(weekly.warning(), None);
+    assert!(weekly.html()?.contains("class='custom-layout'"));
+    let yearly = render_poster(&path, year, options).await?;
+    assert_eq!(yearly.style(), "custom");
+    assert!(yearly.warning().unwrap().contains("layout-year.html"));
+    assert!(
+        yearly
+            .html()?
+            .contains("theme-custom positioning-generated")
+    );
+    assert!(yearly.html()?.contains(".custom-css"));
+    assert!(yearly.preview_html()?.contains("role=\"status\""));
+
+    fs::write(
+        &year_layout,
+        "$cover $tracks $artists $activity $genres $contexts $albums $months $discoveries",
+    )?;
+    let reloaded = render_poster(&path, year, options).await?;
+    assert_eq!(reloaded.warning(), None);
+    assert!(
+        reloaded
+            .html()?
+            .contains("theme-custom positioning-template")
+    );
+    assert!(yearly.warning().is_some());
+
+    fs::write(
+        templates.join("cover.html"),
+        "<img src=https://example.invalid/a>",
+    )?;
+    let unsafe_cover = render_poster(&path, week, options).await?;
+    assert_eq!(unsafe_cover.style(), "prism");
+    assert!(unsafe_cover.warning().unwrap().contains("cover.html"));
+
+    fs::write(theme.join("theme.json"), "{")?;
+    let broken_theme = render_poster(&path, week, options).await?;
+    assert_eq!(broken_theme.style(), "prism");
+    assert!(broken_theme.warning().is_some());
+    assert!(list_themes(Some(&themes), None)?.contains_key("custom"));
+    Ok(())
+}

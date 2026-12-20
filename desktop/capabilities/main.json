@@ -1,0 +1,23 @@
+{
+  "identifier": "main",
+  "windows": ["main"],
+  "permissions": [
+    "allow-bootstrap",
+    "allow-set-sidebar-collapsed",
+    "allow-theme-inventory",
+    "allow-render-report",
+    "allow-save-jpg",
+    "allow-import-archive",
+    "allow-refresh-archive",
+    "allow-connect-account",
+    "allow-connect-yandex",
+    "allow-cancel-yandex-login",
+    "allow-check-for-update",
+    "allow-install-update",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close"
+  ]
+}

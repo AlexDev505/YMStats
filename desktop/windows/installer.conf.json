@@ -1,0 +1,19 @@
+{
+  "mainBinaryName": "ym-stats",
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "resources": {
+      "../LICENSE": "LICENSE.txt",
+      "../assets/": "wrapped_assets/",
+      "../target/windows-installer/payload/ym-stats-daemon.exe": "ym-stats-daemon.exe"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["Russian", "English"],
+        "installerHooks": "windows/installer-hooks.nsh"
+      }
+    }
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "name": "",
+  "description": "",
+  "random": {
+    "palette": true,
+    "accent": true,
+    "pattern": true,
+    "decoration": true,
+    "position": true,
+    "scale": true,
+    "rotation": true,
+    "dividers": true,
+    "divider_type": false,
+    "rounding": false,
+    "spacing": false,
+    "typography": false
+  },
+  "palette": {
+    "colors": [],
+    "hue": [0, 360],
+    "saturation": [0.68, 0.94],
+    "lightness": [0.75, 0.83],
+    "dark_lightness": [0.17, 0.23],
+    "dark_fraction": 0.25,
+    "accent_colors": [],
+    "accent_hues": [],
+    "ink_dark": "#211326",
+    "ink_light": "#fff8f1"
+  },
+  "details": {
+    "patterns": ["rings", "ripples", "rays", "stripes", "checker", "dots", "grid", "diamonds", "crosshatch", "scales"],
+    "accents": ["orbit", "ribbon", "beads", "diamond"],
+    "anchors": [[86, 85], [91, 23], [25, 86], [69, 92], [96, 65]],
+    "accent_anchors": [[16, 86], [84, 89], [22, 94], [90, 77]],
+    "jitter": 6,
+    "scale": [0.85, 1.25],
+    "rotation": [-35, 35],
+    "accent_rotation": [-30, 30],
+    "pattern_opacity": 0.38,
+    "accent_opacity": 0.55
+  },
+  "layout": {
+    "positioning": "auto",
+    "divider": "jagged",
+    "divider_choices": [],
+    "horizontal_jitter": 23,
+    "vertical_jitter": 13,
+    "gap": 6,
+    "radius": 0,
+    "thumbnail_radius": 4,
+    "chart_radius": 0,
+    "padding_scale": 1,
+    "gap_range": [],
+    "radius_range": [],
+    "thumbnail_radius_range": [],
+    "chart_radius_range": [],
+    "padding_scale_range": [],
+    "canvas": "#201830"
+  },
+  "typography": {
+    "body": ["Segoe UI", "Arial", "sans-serif"],
+    "heading": [],
+    "numbers": [],
+    "heading_weight": 900,
+    "heading_tracking": -0.067,
+    "heading_scale": 1,
+    "body_scale": 1,
+    "numbers_scale": 1,
+    "uppercase_headings": false,
+    "variants": []
+  },
+  "sections": {}
+}

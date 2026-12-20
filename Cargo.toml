@@ -1,0 +1,46 @@
+[package]
+name = "ym-stats"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Collect Yandex Music history and render local listening reports"
+license = "GPL-3.0-only"
+readme = "README.md"
+
+[lib]
+name = "ym_stats"
+
+[[bin]]
+name = "ym-stats-daemon"
+path = "src/main.rs"
+required-features = ["daemon"]
+
+[features]
+default = ["daemon"]
+cli = ["dep:clap", "dep:dotenvy", "dep:windows", "credentials"]
+daemon = ["dep:clap", "dep:dotenvy", "dep:windows", "credentials", "tokio/signal"]
+credentials = ["dep:keyring"]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4.5", features = ["derive"], optional = true }
+directories = "6"
+dotenvy = { version = "0.15", optional = true }
+futures-util = "0.3"
+html5ever = "0.40"
+include_dir = "0.7"
+keyring = { version = "3.6", features = ["windows-native", "apple-native", "async-secret-service", "async-io", "crypto-rust"], optional = true }
+rand = "0.9"
+regex = "1"
+reqwest = { version = "0.13", default-features = false, features = ["form", "json", "query", "rustls"] }
+rusqlite = { version = "0.37", features = ["backup", "bundled", "chrono"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "time"] }
+uuid = { version = "1", features = ["v5"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_System_Com", "Win32_System_Console", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"], optional = true }

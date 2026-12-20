@@ -1,0 +1,17 @@
+{
+  "bundle": {
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDczM0E1OTZGNDg0MDk3ODEKUldTQmwwQkliMWs2YzdnTEU3d1RuZjRGdjc0UEcrb2dYS1RaNnd4cVlnQUw0enlqYStQYWE1emsK",
+      "endpoints": [
+        "https://github.com/AlexDev505/YMStats/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

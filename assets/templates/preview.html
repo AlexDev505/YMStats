@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; frame-src about: 'self'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
+  <title>Музыкальные итоги</title>
+  <style>
+    body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr); background: #101015; color: #eee; font: 1rem system-ui, sans-serif; }
+    p { margin: 0; padding: 0.75rem 1rem; }
+    main { grid-row: 2; display: grid; place-items: center; container-type: size; }
+    iframe { display: block; border: 0; width: min(100cqw, 177.7778cqh); height: min(100cqh, 56.25cqw); }
+  </style>
+</head>
+<body>
+  $warning
+  <main><iframe sandbox referrerpolicy="no-referrer" title="Музыкальный постер" srcdoc="$document"></iframe></main>
+</body>
+</html>

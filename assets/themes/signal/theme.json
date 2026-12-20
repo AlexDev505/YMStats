@@ -1,0 +1,17 @@
+{
+  "name": "Сигнал",
+  "description": "Контрастные цвета, диагональная разметка и рубленые заголовки",
+  "palette": {
+    "colors": ["#e5ff55", "#ffd94c", "#ff8e4e", "#ff76a7", "#cf9aff", "#94f0f3", "#151d29", "#27192c", "#24231d"],
+    "accent_hues": [35, 57, 78, 177, 323]
+  },
+  "details": {
+    "patterns": ["hazard", "checker", "dash", "rays"], "accents": ["meter", "corner", "ribbon"],
+    "pattern_opacity": 0.46, "accent_opacity": 0.35
+  },
+  "layout": {"divider": "diagonal", "horizontal_jitter": 31, "vertical_jitter": 26, "canvas": "#15151c", "thumbnail_radius": 1},
+  "typography": {
+    "numbers": ["Consolas", "monospace"], "heading_tracking": -0.043,
+    "heading_scale": 0.83, "uppercase_headings": true
+  }
+}

@@ -1,0 +1,90 @@
+.poster .tile {
+  --pattern-ink: color-mix(in srgb, var(--accent) var(--pattern-opacity), transparent);
+  --accent-wash: color-mix(in srgb, var(--accent) var(--accent-opacity), transparent);
+}
+.poster .tile h2 { font-style: italic; }
+.poster .ranking li { border-bottom-style: dotted; }
+.poster .illustrated img { filter: saturate(.78) contrast(.96); }
+
+.press-layout {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  padding: var(--gap);
+  gap: var(--gap);
+  height: 100%;
+}
+.press-layout .cover { grid-area: cover; }
+.press-layout .tracks { grid-area: tracks; }
+.press-layout .artists { grid-area: artists; }
+.press-layout .activity { grid-area: activity; }
+.press-layout .genres { grid-area: genres; }
+.press-layout .contexts { grid-area: contexts; }
+.press-layout .albums { grid-area: albums; }
+.press-layout .months { grid-area: months; }
+.press-layout .discoveries { grid-area: discoveries; }
+.day .press-layout {
+  grid-template-areas:
+    "cover cover cover cover cover tracks tracks tracks tracks tracks tracks tracks"
+    "contexts contexts contexts contexts contexts contexts contexts artists artists artists artists artists";
+}
+.week .press-layout {
+  grid-template-areas:
+    "cover cover cover cover cover tracks tracks tracks tracks activity activity activity"
+    "artists artists artists genres genres genres contexts contexts contexts contexts contexts contexts";
+}
+.month .press-layout {
+  grid-template-areas:
+    "cover cover cover cover tracks tracks tracks tracks contexts contexts contexts contexts"
+    "activity activity activity artists artists artists genres genres genres albums albums albums";
+}
+.press-lead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .75cqw;
+  border-top: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  padding: .5cqw 0;
+}
+.press-lead span, .tile .press-caption {
+  font-size: .79em;
+  font-weight: 760;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.press-figures {
+  display: grid;
+  grid-template-columns: .8fr 1fr 1.45fr;
+  gap: .7cqw;
+  margin: .7cqw 0 0;
+}
+.press-figures > div { min-width: 0; }
+.press-figures dt { font-size: .77em; font-weight: 660; }
+.press-figures dd {
+  font-size: calc(1.48cqw * var(--numbers-scale));
+  margin: .18cqw 0 0;
+  font-weight: 850;
+  font-family: var(--number-family);
+  font-variant-numeric: tabular-nums;
+}
+.press-contexts:has(.sources) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr);
+  gap: 1cqw;
+}
+.month .press-contexts:has(.sources) { grid-template-columns: minmax(0, 1fr); }
+.press-sources:not(:has(.sources)) { display: none; }
+.press-sources { border-left: 1px solid currentColor; padding-left: 1cqw; }
+.month .press-sources { border-left: 0; padding-left: 0; }
+.tile .press-caption { margin-bottom: .45cqw; }
+.year .press-lead .total { font-size: calc(4.4cqw * var(--numbers-scale)); }
+.year .press-layout {
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  grid-template-areas:
+    "cover cover cover cover tracks tracks tracks tracks tracks artists artists artists"
+    "months months months months months contexts contexts contexts contexts contexts contexts contexts"
+    "discoveries discoveries discoveries activity activity activity genres genres genres albums albums albums";
+}
+.year .press-layout { --compact-heading: 2.1cqw; }
+.year .press-layout .tile { --heading-size: var(--compact-heading); }

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YM Stats</title>
+  <link rel="stylesheet" href="./app.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="titlebar" data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
+      <img src="./brand.png" alt="" width="26" height="26" data-tauri-drag-region>
+      <span data-tauri-drag-region>YM Stats</span>
+    </div>
+    <div class="window-actions">
+      <button type="button" data-window="minimize" aria-label="Свернуть" title="Свернуть"><i class="icon minimize" aria-hidden="true"></i></button>
+      <button type="button" data-window="toggleMaximize" aria-label="Развернуть или восстановить" title="Развернуть или восстановить"><i class="icon maximize" aria-hidden="true"></i></button>
+      <button type="button" data-window="close" aria-label="Закрыть" title="Закрыть"><i class="icon close" aria-hidden="true"></i></button>
+    </div>
+  </header>
+
+  <div class="workspace" id="workspace">
+    <aside class="sidebar" id="sidebar" aria-label="Отчёты и настройки">
+      <button type="button" class="collapse" id="collapse" aria-label="Свернуть меню" title="Свернуть меню" aria-expanded="true">
+        <i class="icon side-panel" aria-hidden="true"></i>
+      </button>
+      <nav class="navigation" aria-label="Период отчёта">
+        <button type="button" data-mode="rolling" class="nav-button" aria-current="true" title="Последние 7 дней"><i class="icon activity" aria-hidden="true"></i><span>Последние 7 дней</span></button>
+        <div class="nav-group">
+          <p class="nav-heading">Период</p>
+          <button type="button" data-mode="day" class="nav-button" aria-controls="picker" aria-expanded="false" title="День"><i class="icon calendar day" aria-hidden="true"></i><span>День</span><i class="chevron" aria-hidden="true"></i></button>
+          <button type="button" data-mode="week" class="nav-button" aria-controls="picker" aria-expanded="false" title="Неделя"><i class="icon calendar week" aria-hidden="true"></i><span>Неделя</span><i class="chevron" aria-hidden="true"></i></button>
+          <button type="button" data-mode="month" class="nav-button" aria-controls="picker" aria-expanded="false" title="Месяц"><i class="icon calendar month" aria-hidden="true"></i><span>Месяц</span><i class="chevron" aria-hidden="true"></i></button>
+          <button type="button" data-mode="year" class="nav-button" aria-controls="picker" aria-expanded="false" title="Год"><i class="icon calendar year" aria-hidden="true"></i><span>Год</span><i class="chevron" aria-hidden="true"></i></button>
+        </div>
+      </nav>
+      <div class="nav-bottom">
+        <button type="button" class="nav-button" id="theme-button" aria-controls="picker" aria-expanded="false" title="Тема">
+          <i class="icon palette" aria-hidden="true"></i><span class="theme-label"><span>Тема</span><small id="theme-name"></small></span><i class="chevron" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="nav-button" id="import" aria-label="Импортировать архив" title="Импортировать архив"><i class="icon import" aria-hidden="true"></i><span>Импорт архива</span></button>
+        <button type="button" class="nav-button export" id="export" disabled title="Сохранить JPG"><i class="icon download" aria-hidden="true"></i><span>Сохранить JPG</span></button>
+        <button type="button" class="nav-button" id="update" title="Проверить обновления" hidden><i class="icon download" aria-hidden="true"></i><span id="update-label">Проверить обновления</span></button>
+      </div>
+    </aside>
+
+    <main class="report" id="report" aria-busy="true">
+      <div class="report-heading">
+        <div>
+          <h1 id="period-title">Последние 7 дней</h1>
+          <p id="date-range" class="report-dates"></p>
+        </div>
+        <div class="archive-controls">
+          <p id="archive-state" class="archive-state" role="status" hidden></p>
+          <button type="button" id="connect" class="quiet-button" hidden>Подключить Яндекс</button>
+        </div>
+      </div>
+      <p class="notice" id="theme-warning" hidden role="status"></p>
+      <div class="report-stage" id="report-stage">
+        <section class="stage-message" id="stage-message" aria-live="polite">
+          <div class="empty-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <p id="message-title">Загружаем отчёт…</p>
+          <p id="message-detail" class="message-detail" hidden></p>
+        </section>
+      </div>
+      <p class="operation-status" id="import-status" role="status" hidden></p>
+      <p class="operation-status" id="export-status" role="status" hidden></p>
+      <p class="operation-status" id="update-status" role="status" hidden></p>
+    </main>
+  </div>
+
+  <div class="picker" role="dialog" aria-labelledby="picker-title" id="picker" hidden></div>
+
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <button class="account-close" id="account-close" type="button" aria-label="Закрыть окно подключения" title="Закрыть"><i class="icon close" aria-hidden="true"></i></button>
+    <h2 id="account-title">Яндекс Музыка</h2>
+    <div class="dialog-actions">
+      <button class="quiet-button" id="account-cancel" type="button" hidden>Отменить вход</button>
+      <button class="primary-button" id="account-yandex" type="button" autofocus>Войти через Яндекс</button>
+    </div>
+    <div class="account-device" id="account-device" hidden>
+      <label for="account-code">Введите код на странице Яндекса</label>
+      <input id="account-code" type="text" readonly autocomplete="off" spellcheck="false">
+    </div>
+    <p id="account-state" class="account-state" role="status" hidden></p>
+    <details class="account-manual" id="account-manual">
+      <summary>Ввести токен вручную</summary>
+      <form id="account-form">
+        <label for="token">OAuth-токен</label>
+        <input id="token" type="password" autocomplete="off" required>
+        <div class="dialog-actions"><button class="quiet-button" id="account-submit" type="submit">Подключить</button></div>
+      </form>
+    </details>
+  </dialog>
+</body>
+</html>

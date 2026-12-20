@@ -1,0 +1,418 @@
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail, ensure};
+use futures_util::{StreamExt, TryStreamExt, stream};
+use reqwest::header::{ACCEPT_LANGUAGE, AUTHORIZATION, HeaderValue};
+use reqwest::{Client, RequestBuilder, StatusCode};
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde_json::Value;
+
+const API: &str = "https://api.music.yandex.net";
+const YANDEX_ID_INFO: &str = "https://login.yandex.ru/info";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Id(pub String);
+
+impl<'de> Deserialize<'de> for Id {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Text(String),
+            Signed(i64),
+            Unsigned(u64),
+        }
+        Ok(Id(match Raw::deserialize(deserializer)? {
+            Raw::Text(id) => id,
+            Raw::Signed(id) => id.to_string(),
+            Raw::Unsigned(id) => id.to_string(),
+        }))
+    }
+}
+
+#[derive(Deserialize)]
+struct Envelope<T> {
+    result: Option<T>,
+}
+
+#[derive(Deserialize)]
+struct AccountStatus {
+    account: Account,
+}
+
+#[derive(Deserialize)]
+struct Account {
+    uid: Id,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct History {
+    pub history_tabs: Vec<HistoryTab>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct HistoryTab {
+    pub date: String,
+    pub items: Vec<HistoryGroup>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct HistoryGroup {
+    pub context: Option<Value>,
+    pub tracks: Vec<HistoryItem>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct HistoryItem {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub data: HistoryData,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HistoryData {
+    pub item_id: HistoryId,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HistoryId {
+    pub track_id: Id,
+    pub album_id: Option<Id>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Track {
+    pub id: Id,
+    pub title: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub cover_uri: Option<String>,
+    pub albums: Option<Vec<Album>>,
+    pub artists: Option<Vec<ArtistRef>>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ArtistRef {
+    pub id: Option<Id>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Album {
+    pub id: Id,
+    pub title: Option<String>,
+    pub year: Option<i64>,
+    pub release_date: Option<String>,
+    pub cover_uri: Option<String>,
+    pub genre: Option<String>,
+    pub artists: Option<Vec<ArtistRef>>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Artist {
+    pub id: Id,
+    pub name: Option<String>,
+    pub genres: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Playlist {
+    pub uid: Option<Id>,
+    pub kind: Option<Id>,
+    pub title: Option<String>,
+    pub owner: Option<PlaylistOwner>,
+    pub cover: Option<Cover>,
+    pub cover_without_text: Option<Cover>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PlaylistOwner {
+    pub uid: Option<Id>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Cover {
+    pub uri: Option<String>,
+    pub items_uri: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Catalog {
+    Tracks,
+    Artists,
+    Playlists,
+}
+
+impl Catalog {
+    fn paths(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Tracks => ("/tracks", "track-ids"),
+            Self::Artists => ("/artists", "artist-ids"),
+            Self::Playlists => ("/playlists/list", "playlist-ids"),
+        }
+    }
+}
+
+/// Minimal async client for history and catalog metadata. The caller supplies
+/// an existing Yandex Music OAuth token.
+#[derive(Clone)]
+pub struct YandexClient {
+    http: Client,
+    authorization: HeaderValue,
+    base: String,
+    retries: usize,
+}
+
+#[derive(Debug)]
+struct ApiStatus {
+    code: StatusCode,
+    name: Option<String>,
+}
+
+impl std::fmt::Display for ApiStatus {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "Яндекс Музыка вернула HTTP {}", self.code.as_u16())?;
+        if let Some(name) = &self.name {
+            write!(out, " ({name})")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for ApiStatus {}
+
+async fn forbidden_name(mut response: reqwest::Response) -> Option<String> {
+    #[derive(Deserialize)]
+    struct ErrorBody {
+        error: ErrorDetail,
+    }
+
+    #[derive(Deserialize)]
+    struct ErrorDetail {
+        name: String,
+    }
+
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if chunk.len() > 4096 - body.len() {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let detail = serde_json::from_slice::<ErrorBody>(&body).ok()?.error;
+    (!detail.name.is_empty()
+        && detail.name.len() <= 48
+        && detail
+            .name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c == b'-' || c == b'_'))
+    .then_some(detail.name)
+}
+
+impl YandexClient {
+    pub fn new(token: &str) -> Result<Self> {
+        let token = token.trim();
+        if token.is_empty() {
+            bail!("Передайте токен Яндекс Музыки");
+        }
+        let mut authorization = HeaderValue::from_str(&format!("OAuth {token}"))
+            .context("Токен содержит недопустимые символы")?;
+        authorization.set_sensitive(true);
+        Ok(Self {
+            http: Client::builder()
+                .timeout(Duration::from_secs(30))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?,
+            authorization,
+            base: API.to_owned(),
+            retries: 3,
+        })
+    }
+
+    pub fn with_retries(mut self, retries: usize) -> Self {
+        self.retries = retries;
+        self
+    }
+
+    /// Whether a Music API call rejected the authorization credentials.
+    pub fn is_unauthorized(error: &anyhow::Error) -> bool {
+        error
+            .downcast_ref::<ApiStatus>()
+            .is_some_and(|status| status.code == StatusCode::UNAUTHORIZED)
+    }
+
+    fn request(&self, http_method: reqwest::Method, path: &str) -> RequestBuilder {
+        self.http
+            .request(http_method, format!("{}{path}", self.base))
+            .header(AUTHORIZATION, self.authorization.clone())
+            .header(ACCEPT_LANGUAGE, "ru")
+    }
+
+    async fn result<T: DeserializeOwned>(&self, request: impl Fn() -> RequestBuilder) -> Result<T> {
+        for attempt in 0..=self.retries {
+            let retry = match request().send().await {
+                Ok(response) if response.status().is_success() => {
+                    let parsed = response.json::<Envelope<T>>().await;
+                    match parsed {
+                        Ok(envelope) => {
+                            return envelope.result.context("В ответе Яндекс Музыки нет result");
+                        }
+                        Err(error) if error.is_timeout() && attempt < self.retries => true,
+                        Err(error) => {
+                            return Err(error.without_url())
+                                .context("Не удалось прочитать ответ Яндекс Музыки");
+                        }
+                    }
+                }
+                Ok(response) => {
+                    let status = response.status();
+                    if attempt == self.retries
+                        || !(status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS)
+                    {
+                        let name = if status == StatusCode::FORBIDDEN {
+                            forbidden_name(response).await
+                        } else {
+                            None
+                        };
+                        return Err(ApiStatus { code: status, name }.into());
+                    }
+                    true
+                }
+                Err(error)
+                    if attempt < self.retries
+                        && (error.is_timeout() || error.is_connect() || error.is_request()) =>
+                {
+                    true
+                }
+                Err(error) => {
+                    return Err(error.without_url()).context("Запрос к Яндекс Музыке не выполнен");
+                }
+            };
+            if retry {
+                tokio::time::sleep(Duration::from_secs(1 << attempt.min(3))).await;
+            }
+        }
+        unreachable!("the final request always returns")
+    }
+
+    pub async fn account_uid(&self) -> Result<String> {
+        let result = self
+            .result::<AccountStatus>(|| self.request(reqwest::Method::GET, "/account/status"))
+            .await;
+        match result {
+            Ok(status) => Ok(status.account.uid.0),
+            Err(error)
+                if error
+                    .downcast_ref::<ApiStatus>()
+                    .is_some_and(|status| status.code == StatusCode::FORBIDDEN) => self.yandex_id_uid().await.with_context(|| {
+                    format!("Не удалось проверить аккаунт через Яндекс ID после отказа /account/status ({error})")
+                }),
+            Err(error) => Err(error).context("Не удалось проверить аккаунт Яндекс Музыки (/account/status)"),
+        }
+    }
+
+    async fn yandex_id_uid(&self) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Identity {
+            id: Id,
+        }
+
+        let response = self
+            .http
+            .get(YANDEX_ID_INFO)
+            .query(&[("format", "json")])
+            .header(AUTHORIZATION, self.authorization.clone())
+            .send()
+            .await
+            .map_err(reqwest::Error::without_url)?;
+        ensure!(
+            response.status().is_success(),
+            "Яндекс ID вернул HTTP {}",
+            response.status().as_u16()
+        );
+        let identity = response
+            .json::<Identity>()
+            .await
+            .map_err(reqwest::Error::without_url)?;
+        ensure!(
+            !identity.id.0.is_empty() && identity.id.0.bytes().all(|byte| byte.is_ascii_digit()),
+            "Яндекс ID вернул недопустимый UID аккаунта"
+        );
+        Ok(identity.id.0)
+    }
+
+    /// Validate access to the history endpoint without writing to the archive.
+    pub async fn verify_history_access(&self) -> Result<()> {
+        self.history().await.map(|_| ())
+    }
+
+    pub(crate) async fn history(&self) -> Result<History> {
+        self.result(|| {
+            self.request(reqwest::Method::GET, "/music-history")
+                .query(&[("fullModelsCount", "0")])
+        })
+        .await
+        .context("Не удалось получить историю прослушиваний (/music-history)")
+    }
+
+    async fn catalog_part<T: DeserializeOwned>(
+        &self,
+        kind: Catalog,
+        ids: &[String],
+    ) -> Result<Vec<T>> {
+        let (endpoint, field) = kind.paths();
+        let mut pending = vec![ids];
+        let mut items = Vec::new();
+        while let Some(ids) = pending.pop() {
+            let mut form: Vec<_> = ids.iter().map(|id| (field, id.as_str())).collect();
+            if matches!(kind, Catalog::Tracks) {
+                form.push(("with-positions", "True"));
+            }
+            match self
+                .result::<Vec<Option<T>>>(|| {
+                    self.request(reqwest::Method::POST, endpoint).form(&form)
+                })
+                .await
+            {
+                Ok(values) => items.extend(values.into_iter().flatten()),
+                Err(error)
+                    if error
+                        .downcast_ref::<ApiStatus>()
+                        .is_some_and(|status| status.code == StatusCode::NOT_FOUND) =>
+                {
+                    if ids.len() > 1 {
+                        let (left, right) = ids.split_at(ids.len() / 2);
+                        pending.extend([right, left]);
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(items)
+    }
+
+    pub(crate) async fn catalog<T: DeserializeOwned>(
+        &self,
+        kind: Catalog,
+        ids: BTreeSet<String>,
+        batch: usize,
+        concurrency: usize,
+    ) -> Result<Vec<T>> {
+        let ids: Vec<_> = ids.into_iter().collect();
+        let requests: Vec<_> = ids
+            .chunks(batch)
+            .map(|part| self.catalog_part(kind, part))
+            .collect();
+        let items: Vec<Vec<T>> = stream::iter(requests)
+            .buffered(concurrency)
+            .try_collect()
+            .await?;
+        Ok(items.into_iter().flatten().collect())
+    }
+}

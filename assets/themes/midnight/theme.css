@@ -1,0 +1,33 @@
+.poster .tile {
+  --pattern-ink: color-mix(in srgb, var(--accent) 13%, transparent);
+  --accent-wash: color-mix(in srgb, var(--accent) 35%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 19%, transparent);
+}
+.poster .tile::before, .poster .tile::after {
+  transform: translate(-50%, -50%);
+}
+.poster :is(.tag, .total, .chart-value) { color: var(--accent); }
+.poster .column::before { background: var(--accent); }
+.night-ledger-head {
+  display: grid;
+  grid-template-columns: 1.35cqw minmax(0, 1fr) auto;
+  gap: .65cqw;
+  align-items: center;
+  padding: .38cqw 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 50%, transparent);
+  font-family: var(--number-family);
+  font-size: .76em;
+  font-weight: 700;
+  color: var(--accent);
+}
+.night-entry:nth-child(even) {
+  background: color-mix(in srgb, var(--pattern) 25%, transparent);
+}
+.night-count {
+  min-width: 2.35cqw;
+  padding: .14cqw .38cqw;
+  text-align: right;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.year .tracks .night-ledger-head { padding-block: .16cqw; }

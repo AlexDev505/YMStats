@@ -1,0 +1,17 @@
+{
+  "name": "Ризограф",
+  "description": "Журнальная сетка, тёплая бумажная палитра и полутоновые точки",
+  "palette": {
+    "colors": ["#f9e9c9", "#f7eedd", "#f1d9bf", "#f1e4bb", "#eac7b7", "#efe1d0", "#f2dfcf", "#eee3cb", "#ecd1b5"],
+    "accent_hues": [4, 17, 194, 215, 222]
+  },
+  "details": {
+    "patterns": ["halftone", "offset", "crosshatch", "dots"], "accents": ["stamp", "beads", "diamond"],
+    "pattern_opacity": 0.22, "accent_opacity": 0.24
+  },
+  "layout": {"divider": "straight", "canvas": "#793b3c", "thumbnail_radius": 0, "padding_scale": 0.85},
+  "typography": {
+    "heading": ["Georgia", "Times New Roman", "serif"], "numbers": ["Georgia", "serif"],
+    "heading_tracking": -0.055, "heading_scale": 0.9
+  }
+}

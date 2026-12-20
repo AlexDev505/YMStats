@@ -1,0 +1,948 @@
+//! Themeable landscape posters with optional catalog covers and 4K export.
+
+mod artwork;
+mod document;
+mod export;
+mod geometry;
+mod markup;
+#[cfg(test)]
+mod tests;
+mod theme;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+use anyhow::{Context, Result, bail, ensure};
+use chrono::{Datelike, Days, Months, NaiveDate};
+use rand::{Rng, SeedableRng, rngs::StdRng};
+use serde_json::Value;
+
+use crate::{MetricsOptions, YandexClient, compute_metrics, parse_date};
+use artwork::Artwork;
+use theme::{LayoutTemplate, Resources, Theme, Vars, escape, percent, substitute, vars};
+
+pub use document::RenderedPoster;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Period {
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
+impl Period {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Day => "day",
+            Self::Week => "week",
+            Self::Month => "month",
+            Self::Year => "year",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Day => "День",
+            Self::Week => "Неделя",
+            Self::Month => "Месяц",
+            Self::Year => "Год",
+        }
+    }
+
+    pub fn dates(self, anchor: NaiveDate) -> Result<(NaiveDate, NaiveDate)> {
+        ensure!(
+            (1..=9999).contains(&anchor.year()),
+            "Год должен быть от 1 до 9999"
+        );
+        let bounds = match self {
+            Self::Day => (anchor, anchor),
+            Self::Week => {
+                let monday = anchor
+                    .checked_sub_days(Days::new(anchor.weekday().num_days_from_monday().into()))
+                    .context("Неверная неделя")?;
+                (
+                    monday,
+                    monday
+                        .checked_add_days(Days::new(6))
+                        .context("Неверная неделя")?,
+                )
+            }
+            Self::Month => {
+                let first = anchor.with_day(1).context("Неверный месяц")?;
+                let last = first
+                    .checked_add_months(Months::new(1))
+                    .and_then(|next| next.pred_opt())
+                    .context("Неверный месяц")?;
+                (first, last)
+            }
+            Self::Year => (
+                NaiveDate::from_ymd_opt(anchor.year(), 1, 1).context("Неверный год")?,
+                NaiveDate::from_ymd_opt(anchor.year(), 12, 31).context("Неверный год")?,
+            ),
+        };
+        ensure!(
+            bounds.0.year() > 0 && bounds.1.year() <= 9999,
+            "Период выходит за диапазон дат архива"
+        );
+        Ok(bounds)
+    }
+}
+
+impl fmt::Display for Period {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.name())
+    }
+}
+
+impl FromStr for Period {
+    type Err = anyhow::Error;
+    fn from_str(name: &str) -> Result<Self> {
+        match name {
+            "day" => Ok(Self::Day),
+            "week" => Ok(Self::Week),
+            "month" => Ok(Self::Month),
+            "year" => Ok(Self::Year),
+            _ => bail!("Период: day, week, month или year"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PosterRange {
+    period: Period,
+    first: NaiveDate,
+    last: NaiveDate,
+}
+
+impl PosterRange {
+    pub fn calendar(period: Period, anchor: NaiveDate) -> Result<Self> {
+        let (first, last) = period.dates(anchor)?;
+        Ok(Self {
+            period,
+            first,
+            last,
+        })
+    }
+
+    /// Render inclusive dates using the weekly poster layout.
+    pub fn week(first: NaiveDate, last: NaiveDate) -> Result<Self> {
+        ensure!(first <= last, "Дата начала позже даты окончания");
+        ensure!(
+            first.year() > 0 && last.year() <= 9999,
+            "Период выходит за диапазон дат архива"
+        );
+        Ok(Self {
+            period: Period::Week,
+            first,
+            last,
+        })
+    }
+
+    pub fn rolling_week(today: NaiveDate) -> Result<Self> {
+        Self::week(
+            today
+                .checked_sub_days(Days::new(6))
+                .context("Неверная неделя")?,
+            today,
+        )
+    }
+
+    pub fn period(self) -> Period {
+        self.period
+    }
+
+    pub fn dates(self) -> (NaiveDate, NaiveDate) {
+        (self.first, self.last)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PosterFormat {
+    Html,
+    Png,
+    Jpeg,
+}
+
+impl PosterFormat {
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Html => "html",
+            Self::Png => "png",
+            Self::Jpeg => "jpeg",
+        }
+    }
+}
+
+impl FromStr for PosterFormat {
+    type Err = anyhow::Error;
+    fn from_str(name: &str) -> Result<Self> {
+        match name {
+            "html" => Ok(Self::Html),
+            "png" => Ok(Self::Png),
+            "jpeg" | "jpg" => Ok(Self::Jpeg),
+            _ => bail!("Формат постера: html, png, jpg или jpeg"),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct WrappedOptions<'a> {
+    pub style: &'a str,
+    pub output: Option<&'a Path>,
+    pub format: Option<PosterFormat>,
+    pub themes_dir: Option<&'a Path>,
+    pub assets_dir: Option<&'a Path>,
+    pub seed: Option<u64>,
+    pub artwork: Option<&'a YandexClient>,
+}
+
+#[derive(Clone, Copy)]
+pub struct PosterOptions<'a> {
+    pub style: &'a str,
+    pub themes_dir: Option<&'a Path>,
+    pub assets_dir: Option<&'a Path>,
+    pub seed: Option<u64>,
+    pub artwork: Option<&'a YandexClient>,
+}
+
+impl Default for PosterOptions<'_> {
+    fn default() -> Self {
+        WrappedOptions::default().into()
+    }
+}
+
+impl<'a> From<WrappedOptions<'a>> for PosterOptions<'a> {
+    fn from(options: WrappedOptions<'a>) -> Self {
+        Self {
+            style: options.style,
+            themes_dir: options.themes_dir,
+            assets_dir: options.assets_dir,
+            seed: options.seed,
+            artwork: options.artwork,
+        }
+    }
+}
+
+impl Default for WrappedOptions<'_> {
+    fn default() -> Self {
+        Self {
+            style: "prism",
+            output: None,
+            format: None,
+            themes_dir: None,
+            assets_dir: None,
+            seed: None,
+            artwork: None,
+        }
+    }
+}
+
+/// List embedded and user-editable poster themes by identifier and title.
+pub fn list_themes(
+    themes_dir: Option<&Path>,
+    assets_dir: Option<&Path>,
+) -> Result<BTreeMap<String, String>> {
+    Ok(Resources::new(themes_dir, assets_dir)?.list())
+}
+
+fn rows(value: &Value) -> &[Value] {
+    value.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+fn value(item: &Value, key: &str) -> usize {
+    item[key].as_u64().unwrap_or_default() as usize
+}
+
+fn number(n: usize) -> String {
+    let text = n.to_string();
+    let mut formatted = String::new();
+    for (index, character) in text.chars().enumerate() {
+        if index > 0 && (text.len() - index) % 3 == 0 {
+            formatted.push('\u{a0}');
+        }
+        formatted.push(character);
+    }
+    formatted
+}
+
+fn empty(theme: &Theme, message: &str) -> Result<String> {
+    theme.render("empty.html", &vars([("text", escape(message))]))
+}
+
+const NO_DATA: &str = "За этот период данных нет.";
+
+fn thumb(theme: &Theme, image: Option<&str>) -> Result<String> {
+    match image {
+        Some(image) => theme.render("image.html", &vars([("image", escape(image))])),
+        None => theme.render("placeholder.html", &vars([])),
+    }
+}
+
+const TRACK_TURNS: [(f64, f64); 5] = [
+    (8.0, 10.0),
+    (-8.0, -5.0),
+    (-11.0, -9.0),
+    (3.0, 5.0),
+    (5.5, 7.5),
+];
+const SOURCE_TURNS: [(f64, f64); 6] = [
+    (-3.0, -2.0),
+    (2.5, 3.4),
+    (0.5, 1.6),
+    (-3.8, -2.8),
+    (1.8, 2.6),
+    (-1.6, -0.5),
+];
+
+fn card_turn((min, max): (f64, f64), rng: &mut StdRng) -> String {
+    let angle = rng.random_range(min..=max);
+    format!("{angle:.2}deg")
+}
+
+fn ranked(
+    theme: &Theme,
+    items: &[Value],
+    field: &str,
+    fallback: &str,
+    mut illustrations: Option<(&Artwork, &mut StdRng)>,
+) -> Result<String> {
+    if items.is_empty() {
+        return empty(theme, NO_DATA);
+    }
+    let mut list = String::new();
+    for (item, turn) in items.iter().zip(TRACK_TURNS) {
+        let name = item[field]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .unwrap_or(fallback);
+        let subtitle = rows(&item["artists"])
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let detail = if subtitle.is_empty() {
+            String::new()
+        } else {
+            theme.render("subtitle.html", &vars([("text", escape(&subtitle))]))?
+        };
+        let (image, turn) = match &mut illustrations {
+            Some((artwork, rng)) => (
+                thumb(
+                    theme,
+                    item["track_id"]
+                        .as_str()
+                        .and_then(|id| artwork.get(id))
+                        .and_then(|(_, image)| image.as_deref()),
+                )?,
+                card_turn(turn, rng),
+            ),
+            None => (String::new(), "0deg".into()),
+        };
+        list.push_str(&theme.render(
+            "ranking-item.html",
+            &vars([
+                ("thumb", image),
+                ("name", escape(name)),
+                ("detail", detail),
+                ("entries", number(value(item, "entries"))),
+                ("turn", turn),
+                ("title_length", name.chars().count().to_string()),
+                ("detail_length", subtitle.chars().count().to_string()),
+            ]),
+        )?);
+    }
+    theme.render(
+        "ranking.html",
+        &vars([
+            ("items", list),
+            (
+                "classes",
+                if illustrations.is_some() {
+                    "ranking illustrated"
+                } else {
+                    "ranking"
+                }
+                .into(),
+            ),
+        ]),
+    )
+}
+
+fn context_label(kind: &str) -> &str {
+    match kind {
+        "my_wave" => "Моя волна",
+        "track_wave" => "Волна по треку",
+        "playlist_wave" => "Волна по плейлисту",
+        "other_wave" => "Другие волны",
+        "playlist" => "Плейлист",
+        "album" => "Альбом",
+        "search" => "Поиск",
+        "" => "Контекст неизвестен",
+        other => other,
+    }
+}
+
+struct Source<'a> {
+    kind: &'a str,
+    id: String,
+    entries: usize,
+}
+
+fn context_sources(items: &[Value]) -> Vec<Source<'_>> {
+    let mut seen = BTreeSet::new();
+    let mut result = Vec::new();
+    for item in items {
+        let kind = item["type"].as_str().unwrap_or_default();
+        let seed = item["seed"].as_str().unwrap_or_default();
+        let id = match kind {
+            "track_wave" => seed
+                .strip_prefix("track:")
+                .and_then(|id| id.split(':').next())
+                .map(str::to_owned),
+            "playlist_wave" => seed
+                .strip_prefix("playlist:")
+                .and_then(|id| id.split_once('_'))
+                .filter(|(owner, kind)| !owner.is_empty() && !kind.is_empty())
+                .map(|(owner, kind)| format!("{owner}:{kind}")),
+            "playlist" => item["playlist_uid"]
+                .as_str()
+                .zip(item["playlist_kind"].as_str())
+                .filter(|(owner, kind)| !owner.is_empty() && !kind.is_empty())
+                .map(|(owner, kind)| format!("{owner}:{kind}")),
+            _ => None,
+        };
+        if let Some(id) = id.filter(|id| !id.is_empty()) {
+            if !seen.insert((kind, id.clone())) {
+                continue;
+            }
+            result.push(Source {
+                kind,
+                id,
+                entries: value(item, "entries"),
+            });
+            if result.len() == SOURCE_TURNS.len() {
+                break;
+            }
+        }
+    }
+    result
+}
+
+fn sources(
+    theme: &Theme,
+    items: &[Source<'_>],
+    tracks: &Artwork,
+    playlists: &Artwork,
+    rng: &mut StdRng,
+) -> Result<String> {
+    if items.is_empty() {
+        return Ok(String::new());
+    }
+    let mut list = String::new();
+    for (item, turn) in items.iter().zip(SOURCE_TURNS) {
+        let found = if item.kind == "track_wave" {
+            tracks
+        } else {
+            playlists
+        }
+        .get(&item.id);
+        let title = found
+            .and_then(|(name, _)| name.as_deref())
+            .filter(|name| !name.is_empty());
+        let image = found.and_then(|(_, image)| image.as_deref());
+        let label = context_label(item.kind);
+        let name = title.unwrap_or(label);
+        let subtitle = if title.is_some() { label } else { &item.id };
+        let detail = theme.render("subtitle.html", &vars([("text", escape(subtitle))]))?;
+        list.push_str(&theme.render(
+            "source-item.html",
+            &vars([
+                ("name", escape(name)),
+                ("detail", detail),
+                ("thumb", thumb(theme, image)?),
+                ("entries", number(item.entries)),
+                ("turn", card_turn(turn, rng)),
+                ("title_length", name.chars().count().to_string()),
+                ("detail_length", subtitle.chars().count().to_string()),
+            ]),
+        )?);
+    }
+    theme.render("sources.html", &vars([("items", list)]))
+}
+
+fn bars(theme: &Theme, values: &[(String, usize)]) -> Result<String> {
+    if values.is_empty() {
+        return empty(theme, NO_DATA);
+    }
+    let max = values
+        .iter()
+        .map(|(_, value)| *value)
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let mut items = String::new();
+    for (label, value) in values {
+        items.push_str(&theme.render(
+            "bar.html",
+            &vars([
+                ("label", escape(label)),
+                ("entries", number(*value)),
+                ("fill", percent(*value as f64 / max as f64)),
+            ]),
+        )?);
+    }
+    theme.render("bars.html", &vars([("items", items)]))
+}
+
+fn columns(theme: &Theme, labels: &[&str], points: &[Option<usize>]) -> Result<String> {
+    if points.iter().all(Option::is_none) {
+        return empty(theme, NO_DATA);
+    }
+    let max = points.iter().flatten().copied().max().unwrap_or(1).max(1);
+    let mut columns = String::new();
+    for (label, value) in labels.iter().zip(points) {
+        columns.push_str(&theme.render(
+            "column.html",
+            &vars([
+                ("entries", value.map(number).unwrap_or_else(|| "—".into())),
+                (
+                    "missing",
+                    if value.is_none() { "missing" } else { "" }.into(),
+                ),
+                (
+                    "fill",
+                    percent(value.unwrap_or_default() as f64 / max as f64),
+                ),
+                ("label", escape(label)),
+            ]),
+        )?);
+    }
+    theme.render(
+        "column-chart.html",
+        &vars([("columns", columns), ("count", labels.len().to_string())]),
+    )
+}
+
+fn note(theme: &Theme, text: &str) -> Result<String> {
+    theme.render("note.html", &vars([("text", escape(text))]))
+}
+
+fn day_of(row: &Value) -> Result<NaiveDate> {
+    parse_date(row["date"].as_str().context("В отчёте нет даты записи")?)
+}
+
+fn activity(
+    theme: &Theme,
+    days: &[Value],
+    period: Period,
+    (first, last): (NaiveDate, NaiveDate),
+) -> Result<String> {
+    if days.is_empty() {
+        return empty(theme, "За этот период в архиве нет дней.");
+    }
+    let mut days: Vec<_> = days
+        .iter()
+        .map(|row| Ok((day_of(row)?, value(row, "entries"))))
+        .collect::<Result<_>>()?;
+    let chart = if period == Period::Week && (last - first).num_days() < 7 {
+        let day_values: BTreeMap<_, _> = days.iter().copied().collect();
+        let weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+        let (labels, points): (Vec<_>, Vec<_>) = first
+            .iter_days()
+            .take_while(|day| *day <= last)
+            .map(|day| {
+                (
+                    weekdays[day.weekday().num_days_from_monday() as usize],
+                    day_values.get(&day).copied(),
+                )
+            })
+            .unzip();
+        columns(theme, &labels, &points)?
+    } else {
+        days.sort_by_key(|(date, entries)| (std::cmp::Reverse(*entries), *date));
+        let values: Vec<_> = days
+            .iter()
+            .take(5)
+            .map(|(date, value)| (date.format("%d.%m").to_string(), *value))
+            .collect();
+        bars(theme, &values)?
+    };
+    let (peak, entries) = days
+        .into_iter()
+        .max_by_key(|(date, entries)| (*entries, std::cmp::Reverse(*date)))
+        .unwrap();
+    let caption = if entries == 0 {
+        empty(theme, "В наблюдавшиеся дни записей не было.")?
+    } else {
+        note(
+            theme,
+            &format!("Самый активный день · {}", peak.format("%d.%m")),
+        )?
+    };
+    Ok(caption + &chart)
+}
+
+struct Poster<'a> {
+    theme: &'a Theme,
+    period: Period,
+    bounds: (NaiveDate, NaiveDate),
+    report: &'a Value,
+    source_info: &'a [Source<'a>],
+    covers: &'a (Artwork, Artwork),
+}
+
+impl Poster<'_> {
+    fn sections(&self, seed: u64) -> Result<BTreeMap<&'static str, (&'static str, String)>> {
+        let (theme, report) = (self.theme, self.report);
+        let mut card_rng = StdRng::seed_from_u64(seed);
+        let (first, last) = self.bounds;
+        let days = rows(&report["by_day"]);
+        let total_duration: usize = days.iter().map(|day| value(day, "track_duration_ms")).sum();
+        let duration = match total_duration {
+            0 => "—".into(),
+            1..=59_999 => "< 1 мин".into(),
+            _ => format!("{} мин", number(total_duration / 60_000)),
+        };
+        let coverage = match (days.first(), days.last()) {
+            (Some(from), Some(to)) => {
+                let (from, to) = (day_of(from)?, day_of(to)?);
+                if (from, to) == (first, last) {
+                    String::new()
+                } else {
+                    let mut dates = from.format("%d.%m").to_string();
+                    if from != to {
+                        dates.push_str(&format!(" — {}", to.format("%d.%m")));
+                    }
+                    note(theme, &format!("Данные за {dates}"))?
+                }
+            }
+            _ => String::new(),
+        };
+        let summary = &report["summary"];
+        let cover = theme.render(
+            "cover.html",
+            &vars([
+                ("entries", number(value(summary, "entries"))),
+                ("tracks", number(value(summary, "unique_tracks"))),
+                ("artists", number(value(summary, "unique_artists"))),
+                ("duration", escape(&duration)),
+                ("coverage", coverage),
+            ]),
+        )?;
+        let contexts: Vec<_> = rows(&report["context_types"])
+            .iter()
+            .take(5)
+            .map(|item| {
+                (
+                    context_label(item["type"].as_str().unwrap_or_default()).to_owned(),
+                    value(item, "entries"),
+                )
+            })
+            .collect();
+        let contexts = theme.render(
+            "contexts.html",
+            &vars([
+                ("chart", bars(theme, &contexts)?),
+                (
+                    "sources",
+                    sources(
+                        theme,
+                        self.source_info,
+                        &self.covers.0,
+                        &self.covers.1,
+                        &mut card_rng,
+                    )?,
+                ),
+            ]),
+        )?;
+        let mut tiles = BTreeMap::from([
+            ("cover", ("Музыкальный итог", cover)),
+            (
+                "tracks",
+                (
+                    "Треки на повторе",
+                    ranked(
+                        theme,
+                        rows(&report["top_tracks"]),
+                        "title",
+                        "Трек без названия",
+                        Some((&self.covers.0, &mut card_rng)),
+                    )?,
+                ),
+            ),
+            (
+                "artists",
+                (
+                    "Главные голоса",
+                    ranked(
+                        theme,
+                        rows(&report["top_artists"]),
+                        "name",
+                        "Имя неизвестно",
+                        None,
+                    )?,
+                ),
+            ),
+            ("contexts", ("Откуда звучала музыка", contexts)),
+        ]);
+        if self.period != Period::Day {
+            tiles.insert(
+                "activity",
+                (
+                    "Пульс периода",
+                    activity(theme, days, self.period, self.bounds)?,
+                ),
+            );
+            tiles.insert(
+                "genres",
+                (
+                    "Жанры альбомов",
+                    ranked(
+                        theme,
+                        rows(&report["genres"]["top_genres"]),
+                        "genre",
+                        "Жанр неизвестен",
+                        None,
+                    )?,
+                ),
+            );
+        }
+        if matches!(self.period, Period::Month | Period::Year) {
+            tiles.insert(
+                "albums",
+                (
+                    "Альбомы периода",
+                    ranked(
+                        theme,
+                        rows(&report["top_albums"]),
+                        "title",
+                        "Альбом без названия",
+                        None,
+                    )?,
+                ),
+            );
+        }
+        if self.period == Period::Year {
+            let months = rows(&report["by_month"]);
+            let counts: Vec<_> = months
+                .iter()
+                .map(|month| (value(month, "days_observed") > 0).then(|| value(month, "entries")))
+                .collect();
+            let month_chart = columns(
+                theme,
+                &[
+                    "янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя",
+                    "дек",
+                ],
+                &counts,
+            )?;
+            let discoveries = theme.render(
+                "discoveries.html",
+                &vars([
+                    (
+                        "tracks",
+                        number(months.iter().map(|month| value(month, "new_tracks")).sum()),
+                    ),
+                    (
+                        "artists",
+                        number(months.iter().map(|month| value(month, "new_artists")).sum()),
+                    ),
+                ]),
+            )?;
+            tiles.insert("months", ("Год по месяцам", month_chart));
+            tiles.insert("discoveries", ("Музыкальные открытия", discoveries));
+        }
+        Ok(tiles)
+    }
+
+    fn render(&self, layout: &LayoutTemplate, style: &str, seed: u64) -> Result<Vars> {
+        let theme = self.theme;
+        let period = self.period;
+        let (first, last) = self.bounds;
+        let date_range = if first == last {
+            first.format("%d.%m.%Y").to_string()
+        } else {
+            format!("{} — {}", first.format("%d.%m.%Y"), last.format("%d.%m.%Y"))
+        };
+        let label = format!("{} / {date_range}", period.label());
+        let positioning = if layout.custom_positioning {
+            "template"
+        } else {
+            "generated"
+        };
+        let mut rng = StdRng::seed_from_u64(seed);
+        let mut settings = theme.settings.clone();
+        settings.resolve(&mut rng);
+        let contents = self.sections(seed)?;
+        let names = geometry::names(period);
+        let mut shapes = geometry::shapes(period, &settings, &mut rng);
+        let mut tiles = BTreeMap::new();
+        for (name, (pattern, variables)) in names
+            .iter()
+            .zip(geometry::appearances(&names, &settings, &mut rng))
+        {
+            let (default, body) = &contents[name];
+            let title = settings
+                .sections
+                .get(*name)
+                .and_then(|sub| sub.title.as_deref())
+                .unwrap_or(default);
+            let mut merged = shapes.remove(name).unwrap();
+            merged.extend(variables);
+            let style = theme.render("tile-style.txt", &merged)?;
+            let is_cover = *name == "cover";
+            let label = if is_cover {
+                theme.render("label.html", &vars([("text", escape(&label))]))?
+            } else {
+                String::new()
+            };
+            let tile = theme.render(
+                "tile.html",
+                &vars([
+                    ("name", (*name).into()),
+                    ("pattern_class", pattern),
+                    ("style", escape(&style)),
+                    ("label", label),
+                    ("heading", if is_cover { "h1" } else { "h2" }.into()),
+                    ("title", escape(title)),
+                    ("body", body.clone()),
+                ]),
+            )?;
+            tiles.insert((*name).to_owned(), tile);
+        }
+        let html = substitute(layout.source.trim_start_matches('\u{feff}').trim(), &tiles)?;
+        markup::fragment_text(&html).with_context(|| format!("Шаблон layout-{period}.html"))?;
+        Ok(vars([
+            ("css", theme.css.clone()),
+            ("period", period.to_string()),
+            ("theme", style.into()),
+            ("label", escape(&label)),
+            ("date_range", escape(&date_range)),
+            ("layout", html),
+            ("positioning", positioning.into()),
+            ("body_class", String::new()),
+            (
+                "style",
+                escape(&theme.render("poster-style.txt", &settings.poster_vars())?),
+            ),
+        ]))
+    }
+}
+
+/// Generate a self-contained HTML or a 3840 × 2160 PNG/JPEG poster. An API
+/// client is only needed when downloading current catalog artwork.
+pub async fn generate_wrapped(
+    archive: impl AsRef<Path>,
+    period: Period,
+    anchor: NaiveDate,
+    options: WrappedOptions<'_>,
+) -> Result<PathBuf> {
+    let archive = archive.as_ref();
+    let poster = render_poster(
+        archive,
+        PosterRange::calendar(period, anchor)?,
+        options.into(),
+    )
+    .await?;
+    let path = options.output.map(Path::to_owned).unwrap_or_else(|| {
+        poster.default_output(archive, options.format.unwrap_or(PosterFormat::Html))
+    });
+    poster.save(&path, options.format).await?;
+    Ok(path)
+}
+
+/// Build a poster without writing a file. Reloads theme files for each request.
+pub async fn render_poster(
+    archive: impl AsRef<Path>,
+    range: PosterRange,
+    options: PosterOptions<'_>,
+) -> Result<RenderedPoster> {
+    let (period, bounds) = (range.period(), range.dates());
+    let archive = archive.as_ref().to_owned();
+    let resources = Resources::new(options.themes_dir, options.assets_dir)?;
+    let report = tokio::task::spawn_blocking(move || {
+        compute_metrics(
+            archive,
+            MetricsOptions {
+                start_date: Some(bounds.0),
+                end_date: Some(bounds.1),
+                limit: 5,
+                include_all_contexts: true,
+            },
+        )
+    })
+    .await??;
+    let source_info = context_sources(rows(&report["top_contexts"]));
+    let covers = if let Some(api) = options.artwork {
+        let mut tracks: BTreeSet<_> = rows(&report["top_tracks"])
+            .iter()
+            .filter_map(|row| row["track_id"].as_str().map(str::to_owned))
+            .collect();
+        tracks.extend(
+            source_info
+                .iter()
+                .filter(|source| source.kind == "track_wave")
+                .map(|source| source.id.clone()),
+        );
+        let playlists = source_info
+            .iter()
+            .filter(|source| source.kind != "track_wave")
+            .map(|source| source.id.clone())
+            .collect();
+        artwork::fetch(api, tracks, playlists).await
+    } else {
+        (Artwork::new(), Artwork::new())
+    };
+    let seed = options.seed.unwrap_or_else(rand::random);
+    let layout_name = format!("layout-{period}.html");
+    let names = geometry::names(period);
+    let render = |theme: &Theme, layout: &LayoutTemplate, style: &str| {
+        Poster {
+            theme,
+            period,
+            bounds,
+            report: &report,
+            source_info: &source_info,
+            covers: &covers,
+        }
+        .render(layout, style, seed)
+    };
+    let requested = resources.load(options.style).and_then(|theme| {
+        let (layout, warning) = match theme.layout(&layout_name, &names) {
+            Ok(layout) => (layout, None),
+            Err(error) => (
+                Theme::standard_layout(&layout_name, &names)?,
+                Some(format!(
+                    "Тема {}. Применена штатная компоновка. {error:#}",
+                    options.style
+                )),
+            ),
+        };
+        Ok((render(&theme, &layout, options.style)?, warning))
+    });
+    let (page, style, warning) = match requested {
+        Ok((page, warning)) => (page, options.style.to_owned(), warning),
+        Err(error) => {
+            let fallback = Resources::built_in().load("prism")?;
+            let layout = fallback.layout(&layout_name, &names)?;
+            (
+                render(&fallback, &layout, "prism")?,
+                "prism".to_owned(),
+                Some(format!(
+                    "Тема {}. Применена штатная тема «Призма». {error:#}",
+                    options.style
+                )),
+            )
+        }
+    };
+    Ok(RenderedPoster {
+        range,
+        style,
+        seed,
+        warning,
+        has_data: value(&report["summary"], "entries") > 0,
+        page,
+    })
+}

@@ -1,0 +1,12 @@
+{
+  "name": "Полночь",
+  "description": "Прямоугольные секции, графитовые и синие оттенки, тонкая сетка",
+  "random": {"dividers": false, "rotation": false},
+  "palette": {
+    "colors": ["#131c27", "#162431", "#192536", "#211d30", "#192828", "#202933", "#14232e", "#292431", "#1a1e2b"],
+    "accent_hues": [165, 190, 210, 230, 270]
+  },
+  "details": {"patterns": ["grid", "scanlines", "crosshair"], "accents": ["corner", "meter"]},
+  "layout": {"divider": "straight", "canvas": "#080e17", "thumbnail_radius": 0},
+  "typography": {"numbers": ["Consolas", "monospace"], "heading_weight": 720, "heading_tracking": -0.048}
+}

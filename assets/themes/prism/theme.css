@@ -1,0 +1,96 @@
+.tracks .illustrated {
+  --card-title-budget: 25;
+  --card-detail-budget: 22;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.65cqw 1.6cqw;
+  padding: .8cqw 1cqw 1.2cqw;
+}
+
+.tracks .illustrated li {
+  --card-title-size: 1.3em;
+  position: relative;
+  grid-template-columns: 3.55cqw minmax(0, 1fr);
+  align-self: start;
+  min-height: 4.12cqw;
+  gap: .55cqw;
+  padding: .2cqw .15cqw .65cqw;
+  border: 0;
+  rotate: var(--card-turn);
+}
+.tracks .illustrated li::before { content: none; }
+.tracks .illustrated li:nth-child(even) { translate: 0 1.2cqw; }
+.tracks .illustrated li:last-child {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: 48%;
+  translate: none;
+}
+.tracks .illustrated b, .year .tracks .illustrated b {
+  font-size: calc(var(--card-title-size) * min(1, var(--card-title-budget) / max(1, var(--card-title-length, 1))));
+  line-height: 1.04;
+}
+.tracks .illustrated small {
+  font-size: calc(.9em * min(1, var(--card-detail-budget) / max(1, var(--card-detail-length, 1))));
+  line-height: 1.12;
+}
+.tracks .illustrated strong {
+  position: absolute;
+  inset: auto auto -.27cqw -.47cqw;
+  font-size: calc(2.15cqw * var(--numbers-scale));
+  font-weight: 900;
+  line-height: .9;
+  text-shadow: .06cqw .06cqw var(--paper), -.06cqw -.06cqw var(--paper),
+    .06cqw -.06cqw var(--paper), -.06cqw .06cqw var(--paper);
+}
+.tracks .illustrated li:nth-child(odd) strong { top: 2.45cqw; bottom: auto; }
+.tracks .illustrated li:nth-child(even) strong { left: auto; right: -.22cqw; bottom: -.57cqw; }
+.tracks .illustrated li:nth-child(-n+3) {
+  --card-title-size: 1.41em;
+  grid-template-columns: 4.2cqw minmax(0, 1fr);
+  min-height: 4.85cqw;
+}
+.tracks .illustrated li:nth-child(-n+3) strong { font-size: calc(2.42cqw * var(--numbers-scale)); }
+.tracks .illustrated li:nth-child(-n+3):nth-child(odd) strong { top: 2.95cqw; }
+
+.day .tracks .illustrated { --card-title-budget: 30; --card-detail-budget: 27; }
+.year .tracks .illustrated {
+  --card-title-budget: 21;
+  --card-detail-budget: 18;
+  gap: 1.05cqw 1.42cqw;
+  padding: .46cqw .83cqw 1cqw;
+}
+.year .tracks .illustrated li {
+  --card-title-size: 1.18em;
+  grid-template-columns: 2.55cqw minmax(0, 1fr);
+  min-height: 2.96cqw;
+  padding: .16cqw .12cqw .46cqw;
+}
+.year .tracks .illustrated li:nth-child(even) { translate: 0 .58cqw; }
+.year .tracks .illustrated li:last-child { translate: none; }
+.year .tracks .illustrated strong { font-size: calc(1.82cqw * var(--numbers-scale)); }
+.year .tracks .illustrated li:nth-child(odd) strong { top: 1.45cqw; }
+.year .tracks .illustrated li:nth-child(-n+3) {
+  --card-title-size: 1.25em;
+  grid-template-columns: 3.08cqw minmax(0, 1fr);
+  min-height: 3.4cqw;
+}
+.year .tracks .illustrated li:nth-child(-n+3) strong { font-size: calc(2.05cqw * var(--numbers-scale)); }
+.year .tracks .illustrated li:nth-child(-n+3):nth-child(odd) strong { top: 1.8cqw; }
+
+.contexts .sources li {
+  padding: .18cqw .15cqw;
+  rotate: var(--card-turn);
+}
+.contexts .sources b { font-size: calc(.89em * min(1, 25 / max(1, var(--card-title-length, 1)))); }
+.contexts .sources small { font-size: calc(.7em * min(1, 24 / max(1, var(--card-detail-length, 1)))); }
+.day .contexts .sources b { font-size: calc(1.1em * min(1, 25 / max(1, var(--card-title-length, 1)))); }
+.day .contexts .sources small { font-size: calc(.88em * min(1, 24 / max(1, var(--card-detail-length, 1)))); }
+
+.tracks .illustrated b, .tracks .illustrated small,
+.contexts .sources b, .contexts .sources small, .contexts .bars span {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-overflow: clip;
+}

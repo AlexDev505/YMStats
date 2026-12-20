@@ -1,0 +1,11 @@
+{
+  "mainBinaryName": "ym-stats",
+  "bundle": {
+    "active": true,
+    "externalBin": ["../target/release-payload/ym-stats-daemon"],
+    "resources": {
+      "../LICENSE": "LICENSE.txt",
+      "../assets/": "wrapped_assets/"
+    }
+  }
+}
