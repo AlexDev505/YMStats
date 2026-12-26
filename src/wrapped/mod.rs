@@ -531,17 +531,25 @@ fn bars(theme: &Theme, values: &[(String, usize)]) -> Result<String> {
     theme.render("bars.html", &vars([("items", items)]))
 }
 
-fn columns(theme: &Theme, labels: &[&str], points: &[Option<usize>]) -> Result<String> {
+fn columns(theme: &Theme, labels: &[impl AsRef<str>], points: &[Option<usize>]) -> Result<String> {
     if points.iter().all(Option::is_none) {
         return empty(theme, NO_DATA);
     }
     let max = points.iter().flatten().copied().max().unwrap_or(1).max(1);
     let mut columns = String::new();
     for (label, value) in labels.iter().zip(points) {
+        let label = label.as_ref();
+        let entries = value.map(number).unwrap_or_else(|| "—".into());
+        let tooltip = if value.is_some() {
+            format!("{label}: {entries} просл.")
+        } else {
+            format!("{label}: нет данных")
+        };
         columns.push_str(&theme.render(
             "column.html",
             &vars([
-                ("entries", value.map(number).unwrap_or_else(|| "—".into())),
+                ("entries", entries),
+                ("tooltip", escape(&tooltip)),
                 (
                     "missing",
                     if value.is_none() { "missing" } else { "" }.into(),
@@ -581,17 +589,20 @@ fn activity(
         .iter()
         .map(|row| Ok((day_of(row)?, value(row, "entries"))))
         .collect::<Result<_>>()?;
-    let chart = if period == Period::Week && (last - first).num_days() < 7 {
+    let monthly = period == Period::Month;
+    let chart = if monthly || (period == Period::Week && (last - first).num_days() < 7) {
         let day_values: BTreeMap<_, _> = days.iter().copied().collect();
         let weekdays = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
         let (labels, points): (Vec<_>, Vec<_>) = first
             .iter_days()
             .take_while(|day| *day <= last)
             .map(|day| {
-                (
-                    weekdays[day.weekday().num_days_from_monday() as usize],
-                    day_values.get(&day).copied(),
-                )
+                let label = if monthly {
+                    day.day().to_string()
+                } else {
+                    weekdays[day.weekday().num_days_from_monday() as usize].into()
+                };
+                (label, day_values.get(&day).copied())
             })
             .unzip();
         columns(theme, &labels, &points)?
@@ -604,6 +615,7 @@ fn activity(
             .collect();
         bars(theme, &values)?
     };
+    let has_missing_days = (days.len() as i64) < (last - first).num_days() + 1;
     let (peak, entries) = days
         .into_iter()
         .max_by_key(|(date, entries)| (*entries, std::cmp::Reverse(*date)))
@@ -611,12 +623,17 @@ fn activity(
     let caption = if entries == 0 {
         empty(theme, "В наблюдавшиеся дни записей не было.")?
     } else {
-        note(
-            theme,
-            &format!("Самый активный день · {}", peak.format("%d.%m")),
-        )?
+        let mut text = format!("Самый активный день · {}", peak.format("%d.%m"));
+        if monthly {
+            text.push_str(&format!(" · {} просл.", number(entries)));
+        }
+        note(theme, &text)?
     };
-    Ok(caption + &chart)
+    let mut result = caption + &chart;
+    if monthly && has_missing_days {
+        result.push_str(&note(theme, "Штриховка · нет данных за день")?);
+    }
+    Ok(result)
 }
 
 struct Poster<'a> {

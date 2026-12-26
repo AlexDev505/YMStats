@@ -30,16 +30,16 @@ pub(super) fn rows(period: Period, monthly_discoveries: bool) -> &'static [Secti
         Period::Month if monthly_discoveries => &[
             (
                 445.,
-                &[("cover", 610.), ("tracks", 625.), ("discoveries", 365.)],
+                &[("cover", 545.), ("tracks", 605.), ("activity", 450.)],
             ),
             (
                 900.,
                 &[
                     ("artists", 250.),
-                    ("activity", 235.),
-                    ("genres", 290.),
-                    ("albums", 300.),
-                    ("contexts", 525.),
+                    ("discoveries", 350.),
+                    ("genres", 240.),
+                    ("albums", 245.),
+                    ("contexts", 515.),
                 ],
             ),
         ],

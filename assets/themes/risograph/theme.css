@@ -41,8 +41,8 @@
 }
 .month .press-layout:has(.discoveries) {
   grid-template-areas:
-    "cover cover cover cover tracks tracks tracks tracks tracks discoveries discoveries discoveries"
-    "artists artists activity activity genres genres albums albums contexts contexts contexts contexts";
+    "cover cover cover cover tracks tracks tracks tracks activity activity activity activity"
+    "artists artists discoveries discoveries discoveries genres genres albums albums contexts contexts contexts";
 }
 .press-lead {
   display: flex;

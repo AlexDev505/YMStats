@@ -140,6 +140,41 @@ async fn posters_use_six_distinct_sources_and_repeat_card_angles_with_the_seed()
 }
 
 #[tokio::test]
+async fn monthly_pulse_includes_each_day_and_distinguishes_missing_from_zero() -> Result<()> {
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    let path = dir.path().join("history.sqlite3");
+    archive(&path)?;
+    let db = Connection::open(&path)?;
+    db.execute_batch(
+        "INSERT INTO day_snapshots VALUES
+           ('2026-02-01', '2026-02-01T01:00:00+00:00'),
+           ('2024-02-29', '2024-02-29T01:00:00+00:00'),
+           ('2026-04-30', '2026-04-30T01:00:00+00:00'),
+           ('2026-12-31', '2026-12-31T01:00:00+00:00');",
+    )?;
+    drop(db);
+
+    for (anchor, days) in [
+        ("2026-02-01", 28),
+        ("2024-02-01", 29),
+        ("2026-04-01", 30),
+        ("2026-12-01", 31),
+    ] {
+        let range = PosterRange::calendar(Period::Month, parse_date(anchor)?)?;
+        let html = render_poster(&path, range, PosterOptions::default())
+            .await?
+            .html()?;
+        let (_, pulse) = html.split_once(">Пульс периода</h2>").unwrap();
+        let (pulse, _) = pulse.split_once("</section>").unwrap();
+        assert_eq!(pulse.matches("<li title=").count(), days);
+        assert!(pulse.contains("0 просл."));
+        assert!(pulse.contains("нет данных"));
+        assert!(pulse.contains(&format!(">{days}</span></li>")));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn main_voices_rank_by_track_duration_and_show_missing_data() -> Result<()> {
     let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
     let path = dir.path().join("history.sqlite3");

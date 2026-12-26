@@ -261,8 +261,11 @@ body { margin: 0; padding: 2rem; }
 .month .contexts:has(.sources) .bars li { margin-bottom: 0; }
 .month .sources li, .year .sources li { grid-template-columns: 2.35cqw minmax(0, 1fr) auto; }
 .month:has(.discoveries) .cover { --title-size: 4cqw; }
-.month:has(.discoveries) :is(.artists, .activity, .genres, .albums) { --heading-size: 2.15cqw; --padding-x: 1.65cqw; }
-.month .discoveries { --heading-size: 2.15cqw; }
+.month:has(.discoveries) :is(.artists, .discoveries, .genres, .albums) { --heading-size: 2.15cqw; --padding-x: 1.65cqw; }
+.month .activity .column-chart { gap: .14cqw; }
+.month .activity .column-chart .chart-value { display: none; }
+.month .activity .column-chart li:not(:is(:first-child, :last-child, :nth-child(5n):not(:nth-last-child(2)))) > span:last-child { visibility: hidden; }
+.month .activity .column { height: 13cqw; }
 .month .discoveries .total { margin-block: .2cqw .4cqw; }
 .activity > .bars { margin-top: 1cqw; }
 
