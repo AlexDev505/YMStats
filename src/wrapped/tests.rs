@@ -395,9 +395,9 @@ async fn main_voices_rank_by_track_duration_and_show_missing_data() -> Result<()
     let (_, voices) = html.split_once(">Главные голоса</h2>").unwrap();
     let (voices, _) = voices.split_once("</section>").unwrap();
     assert!(voices.find("Long set").unwrap() < voices.find("Short track").unwrap());
-    assert!(voices.contains("1\u{a0}трек · 2\u{a0}ч 15\u{a0}мин</strong>"));
-    assert!(voices.contains("1\u{a0}трек · 1\u{a0}мин</strong>"));
-    assert!(voices.contains("1\u{a0}трек · —</strong>"));
+    assert!(voices.contains("1\u{a0}трек\u{a0}2\u{a0}ч\u{a0}15\u{a0}мин</strong>"));
+    assert!(voices.contains("1\u{a0}трек\u{a0}1\u{a0}мин</strong>"));
+    assert!(voices.contains("1\u{a0}трек\u{a0}—</strong>"));
     assert!(!voices.contains("По длительности треков"));
     Ok(())
 }
