@@ -30,4 +30,7 @@
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
-.year .tracks .night-ledger-head { padding-block: .16cqw; }
+.year :is(.tracks, .albums) .night-ledger-head { padding-block: .16cqw; }
+.year .albums { --padding-y: 1.05cqw; }
+.year .albums .ranking { --rank-name-size: .9em; }
+.year .albums .ranking li { min-height: 1.9cqw; }

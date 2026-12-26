@@ -207,14 +207,26 @@ body { margin: 0; padding: 2rem; }
   counter-increment: rank;
 }
 .ranking li::before { content: counter(rank, decimal-leading-zero); font-size: .83cqw; font-weight: 850; }
-.ranking b, .ranking small, .bars span, .sources b, .sources small {
+.bars span {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ranking b { font-size: 1.2em; line-height: 1.12; }
-.ranking small { font-size: .81em; margin-top: .14cqw; }
+.ranking-label { container-type: inline-size; min-width: 0; }
+.ranking b, .ranking small, .sources b, .sources small {
+  display: block;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  line-height: 1.1;
+}
+.ranking b, .sources b {
+  font-size: min(var(--rank-name-size, 1.2em), calc(180cqi / max(1, var(--card-title-length, 1))));
+}
+.ranking small, .sources small {
+  font-size: min(var(--rank-detail-size, .81em), calc(155cqi / max(1, var(--card-detail-length, 1))));
+  margin-top: .16em;
+}
 .ranking strong, .bars strong { font-size: calc(1.03em * var(--numbers-scale)); }
 .illustrated li { grid-template-columns: 1.35cqw 2.55cqw minmax(0, 1fr) auto; min-height: 3cqw; }
 .thumb { display: block; width: 100%; aspect-ratio: 1; border-radius: var(--thumbnail-radius); object-fit: cover; }
@@ -232,9 +244,8 @@ body { margin: 0; padding: 2rem; }
   display: grid; grid-template-columns: 2.9cqw minmax(0, 1fr) auto;
   align-items: center; gap: .45cqw;
 }
-.sources b { font-size: .89em; }
+.sources { --rank-name-size: .89em; --rank-detail-size: .7em; }
 .sources strong { font-size: calc(.89em * var(--numbers-scale)); }
-.sources small { font-size: .7em; }
 .bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .14cqw .65cqw; margin-bottom: .47cqw; }
 .bars span { font-size: .95em; font-weight: 750; }
 .rail { grid-column: 1 / -1; height: .3cqw; border-radius: var(--chart-radius); overflow: hidden; background: color-mix(in srgb, currentColor 20%, transparent); }
@@ -275,11 +286,10 @@ body { margin: 0; padding: 2rem; }
 
 .day .tile { --padding-y: 2.8cqw; --padding-x: 3.25cqw; --title-size: 5.3cqw; --heading-size: 3.2cqw; }
 .day .illustrated li { grid-template-columns: 1.65cqw 3.1cqw minmax(0, 1fr) auto; min-height: 3.6cqw; }
-.day .ranking b { font-size: 1.45em; }
+.day .ranking { --rank-name-size: 1.45em; }
 .day .context-grid { gap: 2cqw; }
 .day .sources li { grid-template-columns: 3.4cqw minmax(0, 1fr) auto; }
-.day .sources b { font-size: 1.1em; }
-.day .sources small { font-size: .88em; }
+.day .sources { --rank-name-size: 1.1em; --rank-detail-size: .88em; }
 .day .bars li { margin-bottom: .72cqw; }
 .day .bars span { font-size: 1.1em; }
 
@@ -295,8 +305,8 @@ body { margin: 0; padding: 2rem; }
   gap: .45cqw;
   padding-block: .1cqw;
 }
-.year .tracks .illustrated b { font-size: 1.1em; }
-.year .tracks .illustrated small { margin-top: .05cqw; }
+.year .ranking { --rank-name-size: 1.06em; --rank-detail-size: .75em; }
+.year .ranking li { min-height: 2.08cqw; }
 .year .discoveries .total { margin-block: .2cqw .4cqw; }
 
 
