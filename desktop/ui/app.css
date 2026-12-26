@@ -139,6 +139,8 @@ dialog .account-state { margin: 10px 0 0; overflow-wrap: anywhere; }
 .download { background: linear-gradient(currentColor 0 0) 50% 2px / 1.5px 8px no-repeat; }
 .download::before { width: 6px; height: 6px; margin: 4.5px 0 0 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); }
 .download::after { inset: auto 1px 1px; height: 5px; border: 1.5px solid currentColor; border-top: none; border-radius: 0 0 3px 3px; }
+.refresh::before { inset: 2px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+.refresh::after { top: 2px; right: 2px; width: 4px; height: 4px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; }
 
 @media (max-width: 820px) {
   :root { --rail: 190px; }
