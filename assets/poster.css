@@ -248,6 +248,10 @@ body { margin: 0; padding: 2rem; }
 }
 .month .contexts:has(.sources) .bars li { margin-bottom: 0; }
 .month .sources li, .year .sources li { grid-template-columns: 2.35cqw minmax(0, 1fr) auto; }
+.month:has(.discoveries) .cover { --title-size: 4cqw; }
+.month:has(.discoveries) :is(.artists, .activity, .genres, .albums) { --heading-size: 2.15cqw; --padding-x: 1.65cqw; }
+.month .discoveries { --heading-size: 2.15cqw; }
+.month .discoveries .total { margin-block: .2cqw .4cqw; }
 .activity > .bars { margin-top: 1cqw; }
 
 .column-chart { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: .35cqw; margin-top: 1.05cqw; }

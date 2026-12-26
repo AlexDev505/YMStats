@@ -332,6 +332,7 @@ impl Aggregates {
         db: &Connection,
         days: &BTreeSet<NaiveDate>,
         options: MetricsOptions,
+        include_monthly: bool,
     ) -> Result<Value> {
         let start = options.start_date.or_else(|| days.first().copied());
         let end = options.end_date.or_else(|| days.last().copied());
@@ -344,7 +345,7 @@ impl Aggregates {
             .into_iter()
             .filter(|gap| !filtered || span >= *gap)
             .collect();
-        if thresholds.is_empty() {
+        if thresholds.is_empty() && !include_monthly {
             return Ok(json!({}));
         }
         if let Some((start, end)) = start.zip(end) {
@@ -429,6 +430,7 @@ impl Aggregates {
         db: &Connection,
         archive_days: BTreeSet<NaiveDate>,
         opts: MetricsOptions,
+        include_monthly: bool,
     ) -> Result<Value> {
         let total = self.tracks.values().sum();
         let days: Vec<_> = archive_days
@@ -449,7 +451,7 @@ impl Aggregates {
                     .report(*date, opts.limit)
             })
             .collect();
-        let mut output = self.long_term(db, &archive_days, opts)?;
+        let mut output = self.long_term(db, &archive_days, opts, include_monthly)?;
         output["period"] = json!({"start_date":opts.start_date, "end_date":opts.end_date});
         output["limit"] = json!(opts.limit);
         output["summary"] = json!({
@@ -500,6 +502,14 @@ impl Aggregates {
 
 /// Read an archive without modifying it. Date bounds are inclusive.
 pub fn compute_metrics(path: impl AsRef<Path>, options: MetricsOptions) -> Result<Value> {
+    compute_metrics_with_monthly(path, options, false)
+}
+
+pub(crate) fn compute_metrics_with_monthly(
+    path: impl AsRef<Path>,
+    options: MetricsOptions,
+    include_monthly: bool,
+) -> Result<Value> {
     ensure!(options.limit > 0, "limit должен быть больше нуля");
     ensure!(
         options
@@ -545,7 +555,7 @@ pub fn compute_metrics(path: impl AsRef<Path>, options: MetricsOptions) -> Resul
     )? {
         aggregates.add(row?, &credits, &genres);
     }
-    aggregates.report(&db, days, options)
+    aggregates.report(&db, days, options, include_monthly)
 }
 
 pub fn save_report(report: &Value, path: impl AsRef<Path>) -> Result<()> {

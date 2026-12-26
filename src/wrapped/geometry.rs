@@ -8,10 +8,10 @@ use super::theme::{Settings, Vars, cqw, percent, vars};
 
 const WIDTH: f64 = 1600.;
 const HEIGHT: f64 = 900.;
-type SectionRow = (f64, &'static [(&'static str, f64)]);
+pub(super) type SectionRow = (f64, &'static [(&'static str, f64)]);
 type Point = (f64, f64);
 
-fn rows(period: Period) -> &'static [SectionRow] {
+pub(super) fn rows(period: Period, monthly_discoveries: bool) -> &'static [SectionRow] {
     match period {
         Period::Day => &[
             (480., &[("cover", 720.), ("tracks", 880.)]),
@@ -25,6 +25,22 @@ fn rows(period: Period) -> &'static [SectionRow] {
             (
                 900.,
                 &[("activity", 460.), ("genres", 420.), ("contexts", 720.)],
+            ),
+        ],
+        Period::Month if monthly_discoveries => &[
+            (
+                445.,
+                &[("cover", 610.), ("tracks", 625.), ("discoveries", 365.)],
+            ),
+            (
+                900.,
+                &[
+                    ("artists", 250.),
+                    ("activity", 235.),
+                    ("genres", 290.),
+                    ("albums", 300.),
+                    ("contexts", 525.),
+                ],
             ),
         ],
         Period::Month => &[
@@ -59,9 +75,8 @@ fn rows(period: Period) -> &'static [SectionRow] {
     }
 }
 
-pub(super) fn names(period: Period) -> Vec<&'static str> {
-    rows(period)
-        .iter()
+pub(super) fn names(rows: &[SectionRow]) -> Vec<&'static str> {
+    rows.iter()
         .flat_map(|(_, sections)| sections.iter().map(|(name, _)| *name))
         .collect()
 }
@@ -187,7 +202,7 @@ fn polygon(top: Vec<Point>, right: &[Point], bottom: Vec<Point>, left: &[Point],
 }
 
 pub(super) fn shapes(
-    period: Period,
+    rows: &[SectionRow],
     theme: &Settings,
     rng: &mut impl Rng,
 ) -> BTreeMap<&'static str, Vars> {
@@ -203,7 +218,7 @@ pub(super) fn shapes(
         }
     };
     let mut top = vec![(0., 0.), (WIDTH, 0.)];
-    for (row_index, (y, sections)) in rows(period).iter().enumerate() {
+    for (row_index, (y, sections)) in rows.iter().enumerate() {
         let bottom = horizontal(*y, mode, layout.vertical_jitter, &mut swing);
         let mut x = 0.;
         let boundaries: Vec<_> = std::iter::once(0.)

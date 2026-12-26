@@ -140,6 +140,72 @@ async fn posters_use_six_distinct_sources_and_repeat_card_angles_with_the_seed()
 }
 
 #[tokio::test]
+async fn monthly_discoveries_count_first_plays_and_preserve_older_layouts() -> Result<()> {
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    let path = dir.path().join("history.sqlite3");
+    archive(&path)?;
+    let db = Connection::open(&path)?;
+    db.execute_batch(
+        "INSERT INTO artists VALUES ('old', 'Known artist'), ('new', 'New artist');
+         INSERT INTO track_artists VALUES ('1', 'old'), ('2', 'new'), ('3', 'new'), ('3', 'old');
+         INSERT INTO history_entries VALUES
+           ('jan', '2026-01-10', '1', '1', NULL, NULL, '2026-01-10T01:00:00+00:00'),
+           ('feb1', '2026-02-01', '1', '1', NULL, NULL, '2026-02-01T01:00:00+00:00'),
+           ('feb2', '2026-02-01', '2', '2', NULL, NULL, '2026-02-01T02:00:00+00:00'),
+           ('feb3', '2026-02-28', '3', '3', NULL, NULL, '2026-02-28T01:00:00+00:00'),
+           ('mar', '2026-03-01', '2', '2', NULL, NULL, '2026-03-01T01:00:00+00:00');",
+    )?;
+    drop(db);
+
+    let february = PosterRange::calendar(Period::Month, parse_date("2026-02-15")?)?;
+    for style in ["prism", "midnight", "risograph", "signal", "tide"] {
+        let poster = render_poster(
+            &path,
+            february,
+            PosterOptions {
+                style,
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert_eq!(poster.warning(), None, "{style}");
+        let html = poster.html()?;
+        assert!(html.contains("<p class=\"total\">2</p><p class=\"total-label\">Новые треки"));
+        assert!(html.contains("Новых исполнителей · 1</p>"));
+        assert!(html.contains("Альбомы периода"));
+    }
+    let march = PosterRange::calendar(Period::Month, parse_date("2026-03-01")?)?;
+    let html = render_poster(&path, march, PosterOptions::default())
+        .await?
+        .html()?;
+    assert!(html.contains("<p class=\"total\">0</p><p class=\"total-label\">Новые треки"));
+    assert!(html.contains("Новых исполнителей · 0</p>"));
+
+    let themes = dir.path().join("themes");
+    let theme = themes.join("custom");
+    let templates = theme.join("templates");
+    fs::create_dir_all(&templates)?;
+    fs::write(theme.join("theme.json"), r#"{"name":"Test"}"#)?;
+    fs::write(
+        templates.join("layout-month.html"),
+        "$cover $tracks $artists $activity $genres $albums $contexts",
+    )?;
+    let old = render_poster(
+        &path,
+        february,
+        PosterOptions {
+            style: "custom",
+            themes_dir: Some(&themes),
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert_eq!(old.warning(), None);
+    assert!(!old.html()?.contains("Новые треки в архиве"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn bad_layout_is_reported_for_its_period_and_theme_edits_are_reloaded() -> Result<()> {
     let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
     let path = dir.path().join("history.sqlite3");

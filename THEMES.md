@@ -131,7 +131,9 @@
 | `layout-day.html` | `$cover $tracks $artists $contexts` |
 | `layout-week.html` | Те же блоки и `$activity $genres` |
 | `layout-month.html` | Блоки недели и `$albums` |
-| `layout-year.html` | Блоки месяца и `$months $discoveries` |
+| `layout-year.html` | Блоки недели и `$albums $months $discoveries` |
+
+Чтобы добавить «Музыкальные открытия» в свою месячную компоновку, поставь `$discoveries` между тегами и выдели блоку место в CSS. Месячный шаблон без этой подстановки продолжит открываться с прежней компоновкой.
 
 При наличии своего шаблона периода YM Stats автоматически применяет раскладку из HTML и CSS. Чтобы сохранить штатную геометрию, укажи `"positioning": "generated"` в разделе `layout`. Значение `"template"` включает раскладку из шаблона даже для общих файлов.
 

@@ -19,7 +19,8 @@ use chrono::{Datelike, Days, Months, NaiveDate};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde_json::Value;
 
-use crate::{MetricsOptions, YandexClient, compute_metrics, parse_date};
+use crate::metrics::compute_metrics_with_monthly;
+use crate::{MetricsOptions, YandexClient, parse_date};
 use artwork::Artwork;
 use theme::{LayoutTemplate, Resources, Theme, Vars, escape, percent, substitute, vars};
 
@@ -594,7 +595,11 @@ struct Poster<'a> {
 }
 
 impl Poster<'_> {
-    fn sections(&self, seed: u64) -> Result<BTreeMap<&'static str, (&'static str, String)>> {
+    fn sections(
+        &self,
+        seed: u64,
+        names: &[&str],
+    ) -> Result<BTreeMap<&'static str, (&'static str, String)>> {
         let (theme, report) = (self.theme, self.report);
         let mut card_rng = StdRng::seed_from_u64(seed);
         let (first, last) = self.bounds;
@@ -724,8 +729,8 @@ impl Poster<'_> {
                 ),
             );
         }
+        let months = rows(&report["by_month"]);
         if self.period == Period::Year {
-            let months = rows(&report["by_month"]);
             let counts: Vec<_> = months
                 .iter()
                 .map(|month| (value(month, "days_observed") > 0).then(|| value(month, "entries")))
@@ -738,6 +743,9 @@ impl Poster<'_> {
                 ],
                 &counts,
             )?;
+            tiles.insert("months", ("Год по месяцам", month_chart));
+        }
+        if names.contains(&"discoveries") {
             let discoveries = theme.render(
                 "discoveries.html",
                 &vars([
@@ -751,7 +759,6 @@ impl Poster<'_> {
                     ),
                 ]),
             )?;
-            tiles.insert("months", ("Год по месяцам", month_chart));
             tiles.insert("discoveries", ("Музыкальные открытия", discoveries));
         }
         Ok(tiles)
@@ -775,9 +782,9 @@ impl Poster<'_> {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut settings = theme.settings.clone();
         settings.resolve(&mut rng);
-        let contents = self.sections(seed)?;
-        let names = geometry::names(period);
-        let mut shapes = geometry::shapes(period, &settings, &mut rng);
+        let names = geometry::names(layout.rows);
+        let contents = self.sections(seed, &names)?;
+        let mut shapes = geometry::shapes(layout.rows, &settings, &mut rng);
         let mut tiles = BTreeMap::new();
         for (name, (pattern, variables)) in names
             .iter()
@@ -863,7 +870,7 @@ pub async fn render_poster(
     let archive = archive.as_ref().to_owned();
     let resources = Resources::new(options.themes_dir, options.assets_dir)?;
     let report = tokio::task::spawn_blocking(move || {
-        compute_metrics(
+        compute_metrics_with_monthly(
             archive,
             MetricsOptions {
                 start_date: Some(bounds.0),
@@ -871,6 +878,7 @@ pub async fn render_poster(
                 limit: 5,
                 include_all_contexts: true,
             },
+            period == Period::Month,
         )
     })
     .await??;
@@ -897,7 +905,6 @@ pub async fn render_poster(
     };
     let seed = options.seed.unwrap_or_else(rand::random);
     let layout_name = format!("layout-{period}.html");
-    let names = geometry::names(period);
     let render = |theme: &Theme, layout: &LayoutTemplate, style: &str| {
         Poster {
             theme,
@@ -910,10 +917,10 @@ pub async fn render_poster(
         .render(layout, style, seed)
     };
     let requested = resources.load(options.style).and_then(|theme| {
-        let (layout, warning) = match theme.layout(&layout_name, &names) {
+        let (layout, warning) = match theme.layout(&layout_name, period) {
             Ok(layout) => (layout, None),
             Err(error) => (
-                Theme::standard_layout(&layout_name, &names)?,
+                Theme::standard_layout(&layout_name, period)?,
                 Some(format!(
                     "Тема {}. Применена штатная компоновка. {error:#}",
                     options.style
@@ -926,7 +933,7 @@ pub async fn render_poster(
         Ok((page, warning)) => (page, options.style.to_owned(), warning),
         Err(error) => {
             let fallback = Resources::built_in().load("prism")?;
-            let layout = fallback.layout(&layout_name, &names)?;
+            let layout = fallback.layout(&layout_name, period)?;
             (
                 render(&fallback, &layout, "prism")?,
                 "prism".to_owned(),

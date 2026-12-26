@@ -38,6 +38,11 @@
     "cover cover cover cover tracks tracks tracks tracks contexts contexts contexts contexts"
     "activity activity activity artists artists artists genres genres genres albums albums albums";
 }
+.month .press-layout:has(.discoveries) {
+  grid-template-areas:
+    "cover cover cover cover tracks tracks tracks tracks tracks discoveries discoveries discoveries"
+    "artists artists activity activity genres genres albums albums contexts contexts contexts contexts";
+}
 .press-lead {
   display: flex;
   justify-content: space-between;

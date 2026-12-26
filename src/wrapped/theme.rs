@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::markup::fragment_text;
+use super::{Period, geometry};
 
 static ASSETS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/assets");
 static IDENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z][a-z0-9-]{0,47}$").unwrap());
@@ -647,6 +648,7 @@ pub(super) struct Theme {
 pub(super) struct LayoutTemplate {
     pub source: String,
     pub custom_positioning: bool,
+    pub rows: &'static [geometry::SectionRow],
 }
 
 impl Theme {
@@ -674,7 +676,7 @@ impl Theme {
             .with_context(|| format!("Шаблон {name} отсутствует"))
     }
 
-    pub fn layout(&self, name: &str, blocks: &[&str]) -> Result<LayoutTemplate> {
+    pub fn layout(&self, name: &str, period: Period) -> Result<LayoutTemplate> {
         let custom = self.custom(name)?;
         let custom_positioning = match self.settings.layout.positioning.as_str() {
             "auto" => custom.is_some(),
@@ -685,21 +687,37 @@ impl Theme {
             Some(template) => template,
             None => self.standard_template(name)?,
         };
-        check_layout(&source, blocks).with_context(|| format!("Шаблон {name}"))?;
+        let rows = geometry::rows(period, true);
+        let rows = check_layout(&source, &geometry::names(rows))
+            .map(|()| rows)
+            .or_else(|error| {
+                if period == Period::Month {
+                    let legacy = geometry::rows(period, false);
+                    check_layout(&source, &geometry::names(legacy))
+                        .map(|()| legacy)
+                        .map_err(|_| error)
+                } else {
+                    Err(error)
+                }
+            })
+            .with_context(|| format!("Шаблон {name}"))?;
         Ok(LayoutTemplate {
             source,
             custom_positioning,
+            rows,
         })
     }
 
-    pub fn standard_layout(name: &str, blocks: &[&str]) -> Result<LayoutTemplate> {
+    pub fn standard_layout(name: &str, period: Period) -> Result<LayoutTemplate> {
         let source = Resources::built_in()
             .asset(&format!("templates/{name}"))?
             .context("Отсутствует штатная компоновка")?;
-        check_layout(&source, blocks).with_context(|| format!("Шаблон {name}"))?;
+        let rows = geometry::rows(period, true);
+        check_layout(&source, &geometry::names(rows)).with_context(|| format!("Шаблон {name}"))?;
         Ok(LayoutTemplate {
             source,
             custom_positioning: false,
+            rows,
         })
     }
 }
