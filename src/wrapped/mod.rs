@@ -302,6 +302,14 @@ fn card_turn((min, max): (f64, f64), rng: &mut StdRng) -> String {
     format!("{angle:.2}deg")
 }
 
+fn track_artists(item: &Value) -> String {
+    rows(&item["artists"])
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 #[derive(Clone, Copy)]
 enum RankingValue {
     Entries,
@@ -351,11 +359,7 @@ fn ranked(
             .as_str()
             .filter(|value| !value.is_empty())
             .unwrap_or(fallback);
-        let subtitle = rows(&item["artists"])
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(" · ");
+        let subtitle = track_artists(item);
         let detail = if subtitle.is_empty() {
             String::new()
         } else {
@@ -403,6 +407,30 @@ fn ranked(
             ),
         ]),
     )
+}
+
+fn repeated_discoveries(theme: &Theme, items: &[Value]) -> Result<String> {
+    let mut tracks = String::new();
+    for item in items {
+        let name = item["title"]
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .unwrap_or("Трек без названия");
+        let mut artists = track_artists(item);
+        if artists.is_empty() {
+            artists = "Исполнитель неизвестен".into();
+        }
+        tracks.push_str(&theme.render(
+            "discovery-track.html",
+            &vars([
+                ("name", escape(name)),
+                ("artists", escape(&artists)),
+                ("title_length", name.chars().count().to_string()),
+                ("detail_length", artists.chars().count().to_string()),
+            ]),
+        )?);
+    }
+    theme.render("discovery-tracks.html", &vars([("tracks", tracks)]))
 }
 
 fn context_label(kind: &str) -> &str {
@@ -801,7 +829,7 @@ impl Poster<'_> {
             tiles.insert("months", ("Год по месяцам", month_chart));
         }
         if names.contains(&"discoveries") {
-            let discoveries = theme.render(
+            let mut discoveries = theme.render(
                 "discoveries.html",
                 &vars([
                     (
@@ -814,6 +842,10 @@ impl Poster<'_> {
                     ),
                 ]),
             )?;
+            let repeated = rows(&report["repeated_discoveries"]);
+            if self.period == Period::Month && !repeated.is_empty() {
+                discoveries.push_str(&repeated_discoveries(theme, repeated)?);
+            }
             tiles.insert("discoveries", ("Музыкальные открытия", discoveries));
         }
         Ok(tiles)

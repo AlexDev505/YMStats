@@ -266,7 +266,10 @@ body { margin: 0; padding: 2rem; }
 .month .activity .column-chart .chart-value { display: none; }
 .month .activity .column-chart li:not(:is(:first-child, :last-child, :nth-child(5n):not(:nth-last-child(2)))) > span:last-child { visibility: hidden; }
 .month .activity .column { height: 13cqw; }
-.month .discoveries .total { margin-block: .2cqw .4cqw; }
+.month .discoveries .total { font-size: calc(4.25cqw * var(--numbers-scale)); margin-block: .2cqw .4cqw; }
+.discovery-tracks { --rank-name-size: .98em; --rank-detail-size: .76em; margin-top: .4cqw; }
+.discovery-tracks li { display: block; min-height: 0; }
+.discovery-tracks li::before { content: none; }
 .activity > .bars { margin-top: 1cqw; }
 
 .column-chart { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: .35cqw; margin-top: 1.05cqw; }

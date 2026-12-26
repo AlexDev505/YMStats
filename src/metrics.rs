@@ -375,11 +375,18 @@ impl Aggregates {
             track_days.entry(track).or_default().push(day);
         }
         let mut returns = Vec::new();
+        let mut repeated_discoveries = Counts::new();
         for (track_id, occurrences) in track_days {
             let first = occurrences[0];
             if self.daily.contains_key(&first) {
                 let month = self.monthly.entry(month_of(first)).or_default();
                 month.new_tracks += 1;
+                if include_monthly
+                    && let Some(&plays) = month.tracks.get(&track_id)
+                    && plays > 1
+                {
+                    repeated_discoveries.insert(track_id.clone(), plays);
+                }
                 if followup.is_some_and(|end| (*end - first).num_days() >= 30) {
                     month.eligible += 1;
                     if occurrences
@@ -426,9 +433,17 @@ impl Aggregates {
             .iter()
             .map(|(day, month)| month.report(day.format("%Y-%m").to_string(), options.limit))
             .collect();
-        Ok(
-            json!({"by_month":months,"track_returns":{"counts_by_min_gap_days":counts,"events":events}}),
-        )
+        let mut output = json!({"by_month":months,"track_returns":{"counts_by_min_gap_days":counts,"events":events}});
+        if include_monthly {
+            output["repeated_discoveries"] = json!(ranked(
+                &repeated_discoveries,
+                "track_id",
+                &self.track_info,
+                repeated_discoveries.values().sum(),
+                3,
+            ));
+        }
+        Ok(output)
     }
 
     fn report(

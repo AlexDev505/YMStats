@@ -140,6 +140,69 @@ async fn posters_use_six_distinct_sources_and_repeat_card_angles_with_the_seed()
 }
 
 #[tokio::test]
+async fn monthly_discoveries_show_the_three_most_replayed_new_tracks_without_covers() -> Result<()>
+{
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    let path = dir.path().join("history.sqlite3");
+    archive(&path)?;
+    let db = Connection::open(&path)?;
+    db.execute_batch(
+        "INSERT INTO tracks VALUES ('old', 'Already known', 60000), ('once', 'No repeat', 60000),
+           ('first', 'Most replayed', 60000), ('second', 'Second most replayed', 60000),
+           ('third', 'Third most replayed', 60000), ('fourth', 'Outside top three', 60000);
+         INSERT INTO artists VALUES ('performer', 'Discovery performer');
+         INSERT INTO track_artists SELECT id, 'performer' FROM tracks;
+         INSERT INTO history_entries VALUES
+           ('previous', '2026-01-10', 'old', 'old', NULL, NULL, '2026-01-10T01:00:00+00:00');",
+    )?;
+    for (track, plays) in [
+        ("old", 12),
+        ("first", 7),
+        ("second", 5),
+        ("third", 4),
+        ("fourth", 3),
+        ("once", 1),
+    ] {
+        for play in 0..plays {
+            db.execute(
+                "INSERT INTO history_entries VALUES
+                 (?1, '2026-02-01', ?2, ?2, NULL, NULL, '2026-02-01T01:00:00+00:00')",
+                rusqlite::params![format!("{track}-{play}"), track],
+            )?;
+        }
+    }
+    drop(db);
+
+    let month = PosterRange::calendar(Period::Month, parse_date("2026-02-01")?)?;
+    let html = render_poster(&path, month, PosterOptions::default())
+        .await?
+        .html()?;
+    let (_, list) = html
+        .split_once("<ol class=\"ranking discovery-tracks\">")
+        .unwrap();
+    let (list, _) = list.split_once("</ol>").unwrap();
+    assert_eq!(list.matches("<li ").count(), 3);
+    assert_eq!(list.matches(">Discovery performer</small>").count(), 3);
+    let titles = [
+        "Most replayed",
+        "Second most replayed",
+        "Third most replayed",
+    ];
+    let [first, second, third] = titles.map(|title| list.find(&format!(">{title}</b>")).unwrap());
+    assert!(first < second && second < third);
+    for absent in [
+        "Already known",
+        "No repeat",
+        "Outside top three",
+        "<img",
+        "<strong",
+    ] {
+        assert!(!list.contains(absent));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn monthly_pulse_includes_each_day_and_distinguishes_missing_from_zero() -> Result<()> {
     let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
     let path = dir.path().join("history.sqlite3");
