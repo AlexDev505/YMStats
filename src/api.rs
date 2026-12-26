@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -140,6 +140,155 @@ pub(crate) struct PlaylistOwner {
 pub(crate) struct Cover {
     pub uri: Option<String>,
     pub items_uri: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum WavePreset {
+    Mood,
+    Activity,
+}
+
+impl WavePreset {
+    pub(crate) fn from_seed(seed: &str) -> Option<Self> {
+        match seed.split_once(':')? {
+            (_, "") | ("settingMoodEnergy", "all") => None,
+            ("mood" | "settingMoodEnergy", _) => Some(Self::Mood),
+            ("activity", _) => Some(Self::Activity),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct WaveMetadata {
+    pub title: Option<String>,
+    pub cover_uri: Option<String>,
+}
+
+impl WaveMetadata {
+    fn fill_missing(&mut self, other: Self) {
+        self.title = self.title.take().or(other.title);
+        self.cover_uri = self.cover_uri.take().or(other.cover_uri);
+    }
+}
+
+#[derive(Deserialize)]
+struct StationId {
+    #[serde(rename = "type")]
+    kind: String,
+    tag: Id,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StationIcon {
+    image_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Station {
+    id: Option<StationId>,
+    name: Option<String>,
+    icon: Option<StationIcon>,
+    geocell_icon: Option<StationIcon>,
+    full_image_url: Option<String>,
+}
+
+fn non_blank(value: Option<String>) -> Option<String> {
+    value.filter(|text| !text.trim().is_empty())
+}
+
+impl Station {
+    fn metadata(self, custom_name: Option<String>) -> Option<(String, WaveMetadata)> {
+        let id = self.id?;
+        let cover_uri = [self.icon, self.geocell_icon]
+            .into_iter()
+            .flatten()
+            .find_map(|icon| non_blank(icon.image_url))
+            .or_else(|| non_blank(self.full_image_url));
+        Some((
+            format!("{}:{}", id.kind, id.tag.0),
+            WaveMetadata {
+                title: non_blank(custom_name).or_else(|| non_blank(self.name)),
+                cover_uri,
+            },
+        ))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StationResult {
+    station: Option<Station>,
+    custom_name: Option<String>,
+}
+
+impl StationResult {
+    fn metadata(self) -> Option<(String, WaveMetadata)> {
+        self.station?.metadata(self.custom_name)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WaveSettings {
+    blocks: Option<Vec<WaveSettingsBlock>>,
+    setting_restrictions: Option<WaveRestrictions>,
+}
+
+#[derive(Deserialize)]
+struct WaveSettingsBlock {
+    items: Option<Vec<Station>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WaveRestrictions {
+    mood_energy: Option<WaveOptions>,
+    diversity: Option<WaveOptions>,
+    language: Option<WaveOptions>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WaveOptions {
+    possible_values: Option<Vec<WaveOption>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WaveOption {
+    serialized_seed: Option<String>,
+    name: Option<String>,
+    image_url: Option<String>,
+}
+
+impl WaveSettings {
+    fn metadata(self) -> impl Iterator<Item = (String, WaveMetadata)> {
+        let stations = self
+            .blocks
+            .into_iter()
+            .flatten()
+            .flat_map(|block| block.items.into_iter().flatten())
+            .filter_map(|station| station.metadata(None));
+        let presets = self
+            .setting_restrictions
+            .into_iter()
+            .flat_map(|settings| [settings.mood_energy, settings.diversity, settings.language])
+            .flatten()
+            .flat_map(|choices| choices.possible_values.into_iter().flatten())
+            .filter_map(|choice| {
+                Some((
+                    choice.serialized_seed?,
+                    WaveMetadata {
+                        title: non_blank(choice.name),
+                        cover_uri: non_blank(choice.image_url),
+                    },
+                ))
+            });
+        stations.chain(presets)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -359,6 +508,66 @@ impl YandexClient {
         })
         .await
         .context("Не удалось получить историю прослушиваний (/music-history)")
+    }
+
+    pub(crate) async fn wave_metadata(
+        &self,
+        ids: BTreeSet<String>,
+    ) -> BTreeMap<String, WaveMetadata> {
+        if ids.is_empty() {
+            return BTreeMap::new();
+        }
+        let client = &self.clone().with_retries(0);
+        let get = |path: &str| {
+            client
+                .request(reqwest::Method::GET, path)
+                .timeout(Duration::from_secs(5))
+        };
+        let (catalog, settings) = tokio::join!(
+            client.result::<Vec<StationResult>>(
+                || get("/rotor/stations/list").query(&[("language", "ru")])
+            ),
+            client.result::<WaveSettings>(|| get("/rotor/wave/settings")),
+        );
+        let mut entries: BTreeMap<String, WaveMetadata> = BTreeMap::new();
+        for (id, entry) in settings.into_iter().flat_map(WaveSettings::metadata).chain(
+            catalog
+                .into_iter()
+                .flatten()
+                .filter_map(StationResult::metadata),
+        ) {
+            if ids.contains(&id) {
+                entries.entry(id).or_default().fill_missing(entry);
+            }
+        }
+        let remaining: Vec<_> = ids
+            .into_iter()
+            .filter(|id| {
+                !entries.contains_key(id)
+                    && id.len() <= 128
+                    && id.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'_' | b'-')
+                    })
+            })
+            .collect();
+        let matches = stream::iter(remaining)
+            .map(|id| async move {
+                let path = format!("/rotor/station/{id}/info");
+                let result = client.result::<Vec<StationResult>>(|| get(&path)).await;
+                result
+                    .into_iter()
+                    .flatten()
+                    .filter_map(StationResult::metadata)
+                    .find(|(key, _)| key == &id)
+            })
+            .buffer_unordered(6);
+        entries.extend(
+            matches
+                .filter_map(|item| async { item })
+                .collect::<Vec<_>>()
+                .await,
+        );
+        entries
     }
 
     async fn catalog_part<T: DeserializeOwned>(

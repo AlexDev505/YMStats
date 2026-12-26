@@ -71,9 +71,3 @@
   padding: .18cqw .15cqw;
   rotate: var(--card-turn);
 }
-.contexts .bars span {
-  overflow: visible;
-  overflow-wrap: anywhere;
-  white-space: normal;
-  text-overflow: clip;
-}

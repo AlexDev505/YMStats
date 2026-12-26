@@ -9,6 +9,7 @@ mod markup;
 mod tests;
 mod theme;
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -19,9 +20,10 @@ use chrono::{Datelike, Days, Months, NaiveDate};
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde_json::Value;
 
+use crate::api::WavePreset;
 use crate::metrics::compute_metrics_with_monthly;
 use crate::{MetricsOptions, YandexClient, parse_date};
-use artwork::Artwork;
+use artwork::{Artwork, CatalogArtwork};
 use theme::{LayoutTemplate, Resources, Theme, Vars, escape, percent, substitute, vars};
 
 pub use document::RenderedPoster;
@@ -446,6 +448,7 @@ fn context_label(kind: &str) -> &str {
         "my_wave" => "Моя волна",
         "track_wave" => "Волна по треку",
         "playlist_wave" => "Волна по плейлисту",
+        "preset_wave" => "Настроения и занятия",
         "other_wave" => "Другие волны",
         "playlist" => "Плейлист",
         "album" => "Альбом",
@@ -461,9 +464,23 @@ struct Source<'a> {
     entries: usize,
 }
 
+impl Source<'_> {
+    fn is_station(&self) -> bool {
+        matches!(self.kind, "preset_wave" | "other_wave")
+    }
+
+    fn label(&self) -> &str {
+        match WavePreset::from_seed(&self.id) {
+            Some(WavePreset::Mood) => "Волна по настроению",
+            Some(WavePreset::Activity) => "Волна по занятию",
+            None if self.is_station() => "Волна",
+            None => context_label(self.kind),
+        }
+    }
+}
+
 fn context_sources(items: &[Value]) -> Vec<Source<'_>> {
-    let mut seen = BTreeSet::new();
-    let mut result = Vec::new();
+    let mut counts = BTreeMap::<_, usize>::new();
     for item in items {
         let kind = item["type"].as_str().unwrap_or_default();
         let seed = item["seed"].as_str().unwrap_or_default();
@@ -482,30 +499,29 @@ fn context_sources(items: &[Value]) -> Vec<Source<'_>> {
                 .zip(item["playlist_kind"].as_str())
                 .filter(|(owner, kind)| !owner.is_empty() && !kind.is_empty())
                 .map(|(owner, kind)| format!("{owner}:{kind}")),
+            "preset_wave" | "other_wave" => seed
+                .split_once(':')
+                .filter(|(kind, tag)| !kind.is_empty() && !tag.is_empty())
+                .map(|_| seed.to_owned()),
             _ => None,
         };
         if let Some(id) = id.filter(|id| !id.is_empty()) {
-            if !seen.insert((kind, id.clone())) {
-                continue;
-            }
-            result.push(Source {
-                kind,
-                id,
-                entries: value(item, "entries"),
-            });
-            if result.len() == SOURCE_TURNS.len() {
-                break;
-            }
+            *counts.entry((kind, id)).or_default() += value(item, "entries");
         }
     }
-    result
+    let mut ranked: Vec<_> = counts
+        .into_iter()
+        .map(|((kind, id), entries)| Source { kind, id, entries })
+        .collect();
+    ranked.sort_by_key(|source| Reverse(source.entries));
+    ranked.truncate(SOURCE_TURNS.len());
+    ranked
 }
 
 fn sources(
     theme: &Theme,
     items: &[Source<'_>],
-    tracks: &Artwork,
-    playlists: &Artwork,
+    covers: &CatalogArtwork,
     rng: &mut StdRng,
 ) -> Result<String> {
     if items.is_empty() {
@@ -514,25 +530,45 @@ fn sources(
     let mut list = String::new();
     for (item, turn) in items.iter().zip(SOURCE_TURNS) {
         let found = if item.kind == "track_wave" {
-            tracks
+            &covers.tracks
+        } else if item.is_station() {
+            &covers.waves
         } else {
-            playlists
+            &covers.playlists
         }
         .get(&item.id);
         let title = found
             .and_then(|(name, _)| name.as_deref())
             .filter(|name| !name.is_empty());
         let image = found.and_then(|(_, image)| image.as_deref());
-        let label = context_label(item.kind);
+        let label = item.label();
         let name = title.unwrap_or(label);
-        let subtitle = if title.is_some() { label } else { &item.id };
-        let detail = theme.render("subtitle.html", &vars([("text", escape(subtitle))]))?;
+        let subtitle = match title {
+            Some(title) if title != label => label,
+            None if !item.is_station() => &item.id,
+            _ => "",
+        };
+        let detail = if subtitle.is_empty() {
+            String::new()
+        } else {
+            theme.render("subtitle.html", &vars([("text", escape(subtitle))]))?
+        };
+        let image = if item.is_station() && image.is_none() {
+            let style = match item.id.as_str() {
+                "activity:fall-asleep" => "sleep",
+                "mood:sad" | "settingMoodEnergy:sad" => "rain",
+                _ => "generic",
+            };
+            theme.render("wave-placeholder.html", &vars([("style", style.into())]))?
+        } else {
+            thumb(theme, image)?
+        };
         list.push_str(&theme.render(
             "source-item.html",
             &vars([
                 ("name", escape(name)),
                 ("detail", detail),
-                ("thumb", thumb(theme, image)?),
+                ("thumb", image),
                 ("entries", number(item.entries)),
                 ("turn", card_turn(turn, rng)),
                 ("title_length", name.chars().count().to_string()),
@@ -688,7 +724,7 @@ struct Poster<'a> {
     bounds: (NaiveDate, NaiveDate),
     report: &'a Value,
     source_info: &'a [Source<'a>],
-    covers: &'a (Artwork, Artwork),
+    covers: &'a CatalogArtwork,
 }
 
 impl Poster<'_> {
@@ -749,13 +785,7 @@ impl Poster<'_> {
                 ("chart", bars(theme, &contexts)?),
                 (
                     "sources",
-                    sources(
-                        theme,
-                        self.source_info,
-                        &self.covers.0,
-                        &self.covers.1,
-                        &mut card_rng,
-                    )?,
+                    sources(theme, self.source_info, self.covers, &mut card_rng)?,
                 ),
             ]),
         )?;
@@ -771,7 +801,7 @@ impl Poster<'_> {
                         "title",
                         "Трек без названия",
                         RankingValue::Entries,
-                        Some((&self.covers.0, &mut card_rng)),
+                        Some((&self.covers.tracks, &mut card_rng)),
                     )?,
                 ),
             ),
@@ -1002,12 +1032,17 @@ pub async fn render_poster(
         );
         let playlists = source_info
             .iter()
-            .filter(|source| source.kind != "track_wave")
+            .filter(|source| matches!(source.kind, "playlist" | "playlist_wave"))
             .map(|source| source.id.clone())
             .collect();
-        artwork::fetch(api, tracks, playlists).await
+        let waves = source_info
+            .iter()
+            .filter(|source| source.is_station())
+            .map(|source| source.id.clone())
+            .collect();
+        artwork::fetch(api, tracks, playlists, waves).await
     } else {
-        (Artwork::new(), Artwork::new())
+        CatalogArtwork::default()
     };
     let seed = options.seed.unwrap_or_else(rand::random);
     let layout_name = format!("layout-{period}.html");

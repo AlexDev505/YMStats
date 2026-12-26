@@ -140,6 +140,83 @@ async fn posters_use_six_distinct_sources_and_repeat_card_angles_with_the_seed()
 }
 
 #[tokio::test]
+async fn archived_wave_presets_share_the_top_sources_and_have_offline_placeholders() -> Result<()> {
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    let path = dir.path().join("history.sqlite3");
+    archive(&path)?;
+    let db = Connection::open(&path)?;
+    for (id, kind, seed, plays) in [
+        ("popular", "playlist", None, 6),
+        ("mood-one", "wave", Some("mood:sad"), 3),
+        ("mood-two", "wave", Some("mood:sad"), 2),
+        ("rest", "wave", Some("activity:fall-asleep"), 4),
+        ("unknown", "wave", Some("mood:archived"), 2),
+        ("other", "wave", Some("genre:allrock"), 1),
+    ] {
+        db.execute(
+            "INSERT INTO contexts VALUES (?1, ?2, NULL, '11', '100', ?3)",
+            rusqlite::params![id, kind, seed],
+        )?;
+        for play in 0..plays {
+            db.execute(
+                "INSERT INTO history_entries VALUES
+                 (?1, '2026-12-15', '3', '3', NULL, ?2, '2026-12-15T01:00:00+00:00')",
+                rusqlite::params![format!("{id}-{play}"), id],
+            )?;
+        }
+    }
+    drop(db);
+
+    let range = PosterRange::calendar(Period::Week, parse_date("2026-12-15")?)?;
+    let html = render_poster(&path, range, PosterOptions::default())
+        .await?
+        .html()?;
+    assert!(html.contains("Настроения и занятия</span><strong>11</strong>"));
+    let (_, list) = html.split_once("<ul class=\"sources\">").unwrap();
+    let (list, _) = list.split_once("</ul>").unwrap();
+    let cards: Vec<_> = list.split("<li ").skip(1).collect();
+    assert_eq!(cards.len(), 5);
+    assert!(cards[0].contains(">Плейлист</b>"));
+    assert!(cards[1].contains("wave-rain") && cards[1].contains("<strong>5</strong>"));
+    assert!(cards[2].contains("wave-sleep") && cards[2].contains(">Волна по занятию</b>"));
+    assert!(cards[3].contains("wave-generic") && cards[3].contains(">Волна по настроению</b>"));
+    assert!(cards[4].contains("wave-generic") && cards[4].contains(">Волна</b>"));
+    assert!(!list.contains("mood:archived"));
+    Ok(())
+}
+
+#[test]
+fn wave_title_and_cover_are_optional_independently() -> Result<()> {
+    let theme = Resources::built_in().load("prism")?;
+    let mut covers = CatalogArtwork::default();
+    covers
+        .waves
+        .insert("activity:relax".into(), (Some("Отдыхаю".into()), None));
+    covers.waves.insert(
+        "mood:sad".into(),
+        (None, Some("data:image/png;base64,dGVzdA==".into())),
+    );
+    let items = [
+        Source {
+            kind: "preset_wave",
+            id: "activity:relax".into(),
+            entries: 4,
+        },
+        Source {
+            kind: "preset_wave",
+            id: "mood:sad".into(),
+            entries: 2,
+        },
+    ];
+    let html = sources(&theme, &items, &covers, &mut StdRng::seed_from_u64(42))?;
+    assert!(html.contains("wave-generic") && html.contains(">Отдыхаю</b>"));
+    assert!(html.contains("data:image/png;base64,dGVzdA=="));
+    assert!(html.contains(">Волна по настроению</b>"));
+    assert!(!html.contains("wave-rain"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn monthly_discoveries_show_the_three_most_replayed_new_tracks_without_covers() -> Result<()>
 {
     let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;

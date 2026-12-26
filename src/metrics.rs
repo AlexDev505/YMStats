@@ -7,6 +7,7 @@ use chrono::{Datelike, NaiveDate};
 use rusqlite::{Connection, Row, params};
 use serde_json::{Value, json};
 
+use crate::api::WavePreset;
 use crate::{archive, path_suffix, write_atomic};
 
 #[derive(Clone, Copy, Debug)]
@@ -74,6 +75,7 @@ fn context_type(kind: Option<String>, seed: Option<&str>) -> Option<String> {
     }
     let kind = match seed {
         Some("user:onyourwave") => "my_wave",
+        Some(seed) if WavePreset::from_seed(seed).is_some() => "preset_wave",
         Some(seed) => match seed.split(':').next() {
             Some("track") => "track_wave",
             Some("playlist") => "playlist_wave",

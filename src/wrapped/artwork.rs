@@ -9,6 +9,13 @@ use crate::api::{Catalog, Playlist, Track, YandexClient};
 
 pub(super) type Artwork = BTreeMap<String, (Option<String>, Option<String>)>;
 
+#[derive(Default)]
+pub(super) struct CatalogArtwork {
+    pub tracks: Artwork,
+    pub playlists: Artwork,
+    pub waves: Artwork,
+}
+
 const IMAGE_LIMIT: usize = 1_000_000;
 
 fn is_cover_url(url: &Url) -> bool {
@@ -74,10 +81,12 @@ pub(super) async fn fetch(
     api: &YandexClient,
     tracks: BTreeSet<String>,
     playlists: BTreeSet<String>,
-) -> (Artwork, Artwork) {
-    let (tracks, playlists) = tokio::join!(
+    waves: BTreeSet<String>,
+) -> CatalogArtwork {
+    let (tracks, playlists, waves) = tokio::join!(
         api.catalog::<Track>(Catalog::Tracks, tracks, 50, 4),
         api.catalog::<Playlist>(Catalog::Playlists, playlists, 50, 4),
+        api.wave_metadata(waves),
     );
     let tracks: Vec<_> = tracks
         .unwrap_or_default()
@@ -104,9 +113,14 @@ pub(super) async fn fetch(
             Some((format!("{}:{}", owner.0, kind.0), playlist.title, uri))
         })
         .collect();
+    let waves: Vec<_> = waves
+        .into_iter()
+        .map(|(id, metadata)| (id, metadata.title, metadata.cover_uri))
+        .collect();
     let urls: BTreeSet<_> = tracks
         .iter()
         .chain(&playlists)
+        .chain(&waves)
         .filter_map(|(_, _, uri)| uri.as_deref().filter(|uri| !uri.is_empty()))
         .collect();
     let client = Client::builder()
@@ -142,5 +156,9 @@ pub(super) async fn fetch(
             })
             .collect()
     };
-    (images(&tracks), images(&playlists))
+    CatalogArtwork {
+        tracks: images(&tracks),
+        playlists: images(&playlists),
+        waves: images(&waves),
+    }
 }

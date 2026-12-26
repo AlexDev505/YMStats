@@ -10,7 +10,7 @@ use rusqlite::{
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::api::{Album, Artist, History, Track};
+use crate::api::{Album, Artist, History, Track, WavePreset};
 use crate::parent;
 
 mod importing;
@@ -158,7 +158,16 @@ fn save_context(db: &Transaction, context: Option<&Value>) -> Result<Option<Stri
     };
     let item = &context["data"]["itemId"];
     let fields = [&context["type"], &item["id"], &item["kind"], &item["uid"]];
-    let seed = item["seeds"].as_array().and_then(|values| values.first());
+    let seed = item["seeds"].as_array().and_then(|values| {
+        if context["type"] == "wave"
+            && let Some(preset) = values
+                .iter()
+                .find(|value| value.as_str().and_then(WavePreset::from_seed).is_some())
+        {
+            return Some(preset);
+        }
+        values.first()
+    });
     let identity = json!([
         "ym-context-v1",
         fields,
@@ -363,6 +372,21 @@ mod tests {
             history_uuid("2026-12-13", "тест", Some("456"), 1),
             "28cf5127-202c-5a9e-a47b-2449f58832fa"
         );
+    }
+
+    #[test]
+    fn saves_wave_preset_even_when_my_wave_is_listed_first() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("schema.sql"))?;
+        let transaction = db.transaction()?;
+        let wave = json!({"type":"wave", "data":{"itemId":{
+            "seeds":["user:onyourwave", "settingMoodEnergy:sad", "settingDiversity:discover"]
+        }}});
+        save_context(&transaction, Some(&wave))?;
+        let seed: String =
+            transaction.query_row("SELECT seed FROM contexts", [], |row| row.get(0))?;
+        assert_eq!(seed, "settingMoodEnergy:sad");
+        Ok(())
     }
 
     #[test]
