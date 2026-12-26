@@ -42,7 +42,7 @@
 .month .press-layout:has(.discoveries) {
   grid-template-areas:
     "cover cover cover cover tracks tracks tracks tracks activity activity activity activity"
-    "artists artists discoveries discoveries discoveries genres genres albums albums contexts contexts contexts";
+    "artists artists artists discoveries discoveries genres genres albums albums contexts contexts contexts";
 }
 .press-lead {
   display: flex;

@@ -35,8 +35,8 @@ pub(super) fn rows(period: Period, monthly_discoveries: bool) -> &'static [Secti
             (
                 900.,
                 &[
-                    ("artists", 250.),
-                    ("discoveries", 350.),
+                    ("artists", 320.),
+                    ("discoveries", 280.),
                     ("genres", 240.),
                     ("albums", 245.),
                     ("contexts", 515.),

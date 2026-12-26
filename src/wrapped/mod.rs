@@ -313,30 +313,38 @@ fn track_artists(item: &Value) -> String {
 #[derive(Clone, Copy)]
 enum RankingValue {
     Entries,
-    Duration,
+    ArtistActivity,
 }
 
 impl RankingValue {
     fn label(self) -> &'static str {
         match self {
             Self::Entries => "Записи",
-            Self::Duration => "Время",
+            Self::ArtistActivity => "Треки и время",
         }
     }
 
     fn format(self, item: &Value) -> String {
         match self {
             Self::Entries => number(value(item, "entries")),
-            Self::Duration => {
+            Self::ArtistActivity => {
                 let duration = item["track_duration_ms"].as_u64().unwrap_or_default();
                 let minutes = duration / 60_000;
-                match (duration, minutes / 60, minutes % 60) {
+                let time = match (duration, minutes / 60, minutes % 60) {
                     (0, _, _) => "—".into(),
                     (_, 0, 0) => "<\u{a0}1\u{a0}мин".into(),
                     (_, 0, minutes) => format!("{minutes}\u{a0}мин"),
                     (_, hours, 0) => format!("{hours}\u{a0}ч"),
                     (_, hours, minutes) => format!("{hours}\u{a0}ч {minutes}\u{a0}мин"),
-                }
+                };
+                let tracks = value(item, "unique_tracks");
+                let label = match (tracks % 100, tracks % 10) {
+                    (11..=14, _) => "треков",
+                    (_, 1) => "трек",
+                    (_, 2..=4) => "трека",
+                    _ => "треков",
+                };
+                format!("{}\u{a0}{label} · {time}", number(tracks))
             }
         }
     }
@@ -766,9 +774,9 @@ impl Poster<'_> {
                         rows(&report["top_artists_by_duration"]),
                         "name",
                         "Имя неизвестно",
-                        RankingValue::Duration,
+                        RankingValue::ArtistActivity,
                         None,
-                    )? + &note(theme, "По длительности треков")?,
+                    )?,
                 ),
             ),
             ("contexts", ("Откуда звучала музыка", contexts)),

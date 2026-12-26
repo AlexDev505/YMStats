@@ -233,10 +233,16 @@ impl RowData {
 }
 
 #[derive(Default)]
+struct ArtistActivity {
+    tracks: BTreeSet<String>,
+    duration: u64,
+}
+
+#[derive(Default)]
 struct Aggregates {
     tracks: Counts,
     artists: Counts,
-    artist_durations: BTreeMap<String, u64>,
+    artist_activity: BTreeMap<String, ArtistActivity>,
     albums: Counts,
     contexts: Counts,
     context_types: Counts<Option<String>>,
@@ -273,9 +279,9 @@ impl Aggregates {
             for (id, name) in artists {
                 day.artists.insert(id.clone());
                 increment(&mut self.artists, id.clone());
-                if let Some(duration) = duration {
-                    *self.artist_durations.entry(id.clone()).or_default() += duration as u64;
-                }
+                let activity = self.artist_activity.entry(id.clone()).or_default();
+                activity.tracks.insert(row.track.clone());
+                activity.duration += duration.unwrap_or_default() as u64;
                 self.artist_info
                     .entry(id.clone())
                     .or_insert_with(|| json!({"name":name}));
@@ -496,17 +502,25 @@ impl Aggregates {
             total,
             opts.limit
         ));
-        let duration_of = |id: &str| self.artist_durations.get(id).copied().unwrap_or_default();
         let mut artists: Vec<_> = self.artists.iter().collect();
-        artists.sort_by_cached_key(|(id, count)| (Reverse(duration_of(id)), Reverse(**count), *id));
+        artists.sort_by_cached_key(|(id, count)| {
+            (
+                Reverse(self.artist_activity[*id].duration),
+                Reverse(**count),
+                *id,
+            )
+        });
         output["top_artists_by_duration"] = json!(
             artists
                 .into_iter()
                 .take(opts.limit)
-                .map(|(id, _)| json!({
-                    "artist_id":id, "name":self.artist_info[id]["name"],
-                    "track_duration_ms":duration_of(id)
-                }))
+                .map(|(id, _)| {
+                    let activity = &self.artist_activity[id];
+                    json!({
+                        "artist_id":id, "name":self.artist_info[id]["name"],
+                        "track_duration_ms":activity.duration, "unique_tracks":activity.tracks.len()
+                    })
+                })
                 .collect::<Vec<_>>()
         );
         output["top_albums"] = json!(ranked(

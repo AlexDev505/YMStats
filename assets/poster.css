@@ -221,7 +221,7 @@ body { margin: 0; padding: 2rem; }
   line-height: 1.1;
 }
 .ranking b, .sources b {
-  font-size: min(var(--rank-name-size, 1.2em), calc(180cqi / max(1, var(--card-title-length, 1))));
+  font-size: min(var(--rank-name-size, 1.2em), calc(var(--rank-name-fit, 180cqi) / max(1, var(--card-title-length, 1))));
 }
 .ranking small, .sources small {
   font-size: min(var(--rank-detail-size, .81em), calc(155cqi / max(1, var(--card-detail-length, 1))));
@@ -261,7 +261,24 @@ body { margin: 0; padding: 2rem; }
 .month .contexts:has(.sources) .bars li { margin-bottom: 0; }
 .month .sources li, .year .sources li { grid-template-columns: 2.35cqw minmax(0, 1fr) auto; }
 .month:has(.discoveries) .cover { --title-size: 4cqw; }
-.month:has(.discoveries) :is(.artists, .discoveries, .genres, .albums) { --heading-size: 2.15cqw; --padding-x: 1.65cqw; }
+.month:has(.discoveries) :is(.artists, .genres, .albums) { --heading-size: 2.15cqw; --padding-x: 1.65cqw; }
+.month .discoveries { --heading-size: 1.95cqw; --padding-x: 1.25cqw; }
+.month .artists { --padding-y: .95cqw; }
+.month .artists h2 { margin-bottom: .65cqw; }
+.month .artists .ranking li {
+  grid-template-columns: 1.2cqw minmax(0, 1fr);
+  gap: .12cqw .45cqw;
+  padding-block: .17cqw;
+}
+.month .artists .ranking li::before { align-self: start; }
+.month .artists .ranking b { --rank-name-fit: 390cqi; }
+.month .artists .ranking strong {
+  grid-column: 2;
+  max-inline-size: none;
+  padding: 0;
+  background: none;
+  text-align: left;
+}
 .month .activity .column-chart { gap: .14cqw; }
 .month .activity .column-chart .chart-value { display: none; }
 .month .activity .column-chart li:not(:is(:first-child, :last-child, :nth-child(5n):not(:nth-last-child(2)))) > span:last-child { visibility: hidden; }

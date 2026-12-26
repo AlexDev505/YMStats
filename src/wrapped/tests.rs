@@ -177,6 +177,7 @@ async fn monthly_discoveries_show_the_three_most_replayed_new_tracks_without_cov
     let html = render_poster(&path, month, PosterOptions::default())
         .await?
         .html()?;
+    assert!(!html.contains("Новые треки на повторе"));
     let (_, list) = html
         .split_once("<ol class=\"ranking discovery-tracks\">")
         .unwrap();
@@ -253,16 +254,16 @@ async fn main_voices_rank_by_track_duration_and_show_missing_data() -> Result<()
     )?;
     drop(db);
 
-    let day = PosterRange::calendar(Period::Month, parse_date("2026-12-09")?)?;
-    let poster = render_poster(&path, day, PosterOptions::default()).await?;
+    let month = PosterRange::calendar(Period::Month, parse_date("2026-12-09")?)?;
+    let poster = render_poster(&path, month, PosterOptions::default()).await?;
     let html = poster.html()?;
     let (_, voices) = html.split_once(">Главные голоса</h2>").unwrap();
     let (voices, _) = voices.split_once("</section>").unwrap();
     assert!(voices.find("Long set").unwrap() < voices.find("Short track").unwrap());
-    assert!(voices.contains("2\u{a0}ч 15\u{a0}мин</strong>"));
-    assert!(voices.contains("1\u{a0}мин</strong>"));
-    assert!(voices.contains("—</strong>"));
-    assert!(voices.contains("По длительности треков"));
+    assert!(voices.contains("1\u{a0}трек · 2\u{a0}ч 15\u{a0}мин</strong>"));
+    assert!(voices.contains("1\u{a0}трек · 1\u{a0}мин</strong>"));
+    assert!(voices.contains("1\u{a0}трек · —</strong>"));
+    assert!(!voices.contains("По длительности треков"));
     Ok(())
 }
 
