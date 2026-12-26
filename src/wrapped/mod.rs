@@ -529,18 +529,21 @@ fn sources(
     }
     let mut list = String::new();
     for (item, turn) in items.iter().zip(SOURCE_TURNS) {
+        let wave = covers.waves.get(&item.id).filter(|_| item.is_station());
         let found = if item.kind == "track_wave" {
-            &covers.tracks
-        } else if item.is_station() {
-            &covers.waves
+            covers.tracks.get(&item.id)
+        } else if !item.is_station() {
+            covers.playlists.get(&item.id)
         } else {
-            &covers.playlists
-        }
-        .get(&item.id);
-        let title = found
-            .and_then(|(name, _)| name.as_deref())
-            .filter(|name| !name.is_empty());
-        let image = found.and_then(|(_, image)| image.as_deref());
+            None
+        };
+        let (title, image) = match wave {
+            Some(wave) => (wave.title.as_deref(), wave.image.as_deref()),
+            None => found
+                .map(|(name, image)| (name.as_deref(), image.as_deref()))
+                .unwrap_or_default(),
+        };
+        let title = title.filter(|name| !name.is_empty());
         let label = item.label();
         let name = title.unwrap_or(label);
         let subtitle = match title {
@@ -553,13 +556,32 @@ fn sources(
         } else {
             theme.render("subtitle.html", &vars([("text", escape(subtitle))]))?
         };
-        let image = if item.is_station() && image.is_none() {
+        let background = wave.and_then(|wave| wave.background_color.as_deref());
+        let image = if let (true, Some(image)) = (item.is_station(), image) {
+            theme.render(
+                "wave-image.html",
+                &vars([
+                    ("image", escape(image)),
+                    ("color", background.unwrap_or("#393350").into()),
+                ]),
+            )?
+        } else if item.is_station() {
             let style = match item.id.as_str() {
                 "activity:fall-asleep" => "sleep",
                 "mood:sad" | "settingMoodEnergy:sad" => "rain",
                 _ => "generic",
             };
-            theme.render("wave-placeholder.html", &vars([("style", style.into())]))?
+            theme.render(
+                "wave-placeholder.html",
+                &vars([
+                    ("style", style.into()),
+                    (
+                        "background",
+                        background
+                            .map_or_else(String::new, |color| format!("--wave-background:{color}")),
+                    ),
+                ]),
+            )?
         } else {
             thumb(theme, image)?
         };
@@ -1038,7 +1060,14 @@ pub async fn render_poster(
         let waves = source_info
             .iter()
             .filter(|source| source.is_station())
-            .map(|source| source.id.clone())
+            .map(|source| {
+                let albums = rows(&report["wave_album_covers"][&source.id])
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+                (source.id.clone(), albums)
+            })
             .collect();
         artwork::fetch(api, tracks, playlists, waves).await
     } else {

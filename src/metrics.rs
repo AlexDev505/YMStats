@@ -70,6 +70,9 @@ fn ranked(
 }
 
 fn context_type(kind: Option<String>, seed: Option<&str>) -> Option<String> {
+    if kind.as_deref() == Some("q2v_wave") {
+        return Some("other_wave".into());
+    }
     if kind.as_deref() != Some("wave") {
         return kind;
     }
@@ -210,6 +213,7 @@ struct RowData {
     playlist_kind: Option<String>,
     playlist_uid: Option<String>,
     seed: Option<String>,
+    album_cover_uri: Option<String>,
 }
 
 impl RowData {
@@ -230,6 +234,7 @@ impl RowData {
             playlist_kind: row.get(12)?,
             playlist_uid: row.get(13)?,
             seed: row.get(14)?,
+            album_cover_uri: row.get(15)?,
         })
     }
 }
@@ -253,6 +258,7 @@ struct Aggregates {
     artist_info: Metadata,
     album_info: Metadata,
     context_info: Metadata,
+    wave_album_covers: Option<BTreeMap<String, Counts>>,
     daily: BTreeMap<NaiveDate, Day>,
     monthly: BTreeMap<NaiveDate, Month>,
     genres: GenreCounts,
@@ -328,6 +334,15 @@ impl Aggregates {
             self.missing_albums += 1;
         }
         let kind = context_type(row.context_type, row.seed.as_deref());
+        if matches!(kind.as_deref(), Some("preset_wave" | "other_wave"))
+            && let (Some(waves), Some(seed), Some(cover)) = (
+                &mut self.wave_album_covers,
+                row.seed.as_ref(),
+                row.album_cover_uri.filter(|uri| !uri.trim().is_empty()),
+            )
+        {
+            increment(waves.entry(seed.clone()).or_default(), cover);
+        }
         increment(&mut day.contexts, kind.clone());
         increment(&mut self.context_types, kind.clone());
         if let Some(context) = row.context {
@@ -544,6 +559,20 @@ impl Aggregates {
             }
         ));
         output["context_types"] = json!(context_distribution(&self.context_types));
+        if let Some(waves) = &self.wave_album_covers {
+            let covers: BTreeMap<_, Vec<_>> = waves
+                .iter()
+                .map(|(seed, covers)| {
+                    let urls = sorted(covers)
+                        .into_iter()
+                        .take(3)
+                        .map(|(url, _)| url)
+                        .collect();
+                    (seed, urls)
+                })
+                .collect();
+            output["wave_album_covers"] = json!(covers);
+        }
         output["genres"] = self.genres.report(total, opts.limit);
         output["by_day"] = json!(by_day);
         Ok(output)
@@ -591,10 +620,13 @@ pub(crate) fn compute_metrics_with_monthly(
     let days = query
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let mut aggregates = Aggregates::default();
+    let mut aggregates = Aggregates {
+        wave_album_covers: options.include_all_contexts.then(BTreeMap::new),
+        ..Default::default()
+    };
     let mut query = db.prepare(
         "SELECT h.date,h.track_key,h.track_id,h.album_id,t.id,t.title,t.duration_ms,
-                a.title,a.year,c.id,c.type,c.item_id,c.playlist_kind,c.playlist_uid,c.seed
+                a.title,a.year,c.id,c.type,c.item_id,c.playlist_kind,c.playlist_uid,c.seed,a.cover_uri
          FROM history_entries h LEFT JOIN tracks t ON t.id=h.track_key
          LEFT JOIN albums a ON a.id=h.album_id LEFT JOIN contexts c ON c.id=h.context_id
          WHERE (?1 IS NULL OR h.date>=?1) AND (?2 IS NULL OR h.date<=?2)",

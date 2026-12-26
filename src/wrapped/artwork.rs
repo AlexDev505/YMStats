@@ -10,10 +10,17 @@ use crate::api::{Catalog, Playlist, Track, YandexClient};
 pub(super) type Artwork = BTreeMap<String, (Option<String>, Option<String>)>;
 
 #[derive(Default)]
+pub(super) struct WaveArtwork {
+    pub title: Option<String>,
+    pub image: Option<String>,
+    pub background_color: Option<String>,
+}
+
+#[derive(Default)]
 pub(super) struct CatalogArtwork {
     pub tracks: Artwork,
     pub playlists: Artwork,
-    pub waves: Artwork,
+    pub waves: BTreeMap<String, WaveArtwork>,
 }
 
 const IMAGE_LIMIT: usize = 1_000_000;
@@ -77,16 +84,30 @@ async fn download(client: &Client, uri: &str) -> Option<String> {
     ))
 }
 
+async fn first_cover(client: &Client, urls: &[String]) -> Option<String> {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        for url in urls {
+            if let Some(image) = download(client, url).await {
+                return Some(image);
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 pub(super) async fn fetch(
     api: &YandexClient,
     tracks: BTreeSet<String>,
     playlists: BTreeSet<String>,
-    waves: BTreeSet<String>,
+    wave_albums: BTreeMap<String, Vec<String>>,
 ) -> CatalogArtwork {
-    let (tracks, playlists, waves) = tokio::join!(
+    let (tracks, playlists, mut waves) = tokio::join!(
         api.catalog::<Track>(Catalog::Tracks, tracks, 50, 4),
         api.catalog::<Playlist>(Catalog::Playlists, playlists, 50, 4),
-        api.wave_metadata(waves),
+        api.wave_metadata(wave_albums.keys().cloned().collect()),
     );
     let tracks: Vec<_> = tracks
         .unwrap_or_default()
@@ -113,14 +134,9 @@ pub(super) async fn fetch(
             Some((format!("{}:{}", owner.0, kind.0), playlist.title, uri))
         })
         .collect();
-    let waves: Vec<_> = waves
-        .into_iter()
-        .map(|(id, metadata)| (id, metadata.title, metadata.cover_uri))
-        .collect();
     let urls: BTreeSet<_> = tracks
         .iter()
         .chain(&playlists)
-        .chain(&waves)
         .filter_map(|(_, _, uri)| uri.as_deref().filter(|uri| !uri.is_empty()))
         .collect();
     let client = Client::builder()
@@ -133,17 +149,43 @@ pub(super) async fn fetch(
             }
         }))
         .build();
-    let media: BTreeMap<_, _> = match client {
-        Ok(client) => {
-            let client = &client;
+    let media_future = async {
+        if let Ok(client) = &client {
             let requests: Vec<_> = urls
                 .into_iter()
                 .map(|uri| async move { (uri, download(client, uri).await) })
                 .collect();
             stream::iter(requests).buffer_unordered(6).collect().await
+        } else {
+            BTreeMap::new()
         }
-        Err(_) => BTreeMap::new(),
     };
+    let wave_future = stream::iter(wave_albums)
+        .map(|(id, albums)| {
+            let metadata = waves.remove(&id).unwrap_or_default();
+            let client = client.as_ref().ok();
+            async move {
+                let image = if let Some(client) = client {
+                    match first_cover(client, &metadata.cover_uris).await {
+                        Some(cover) => Some(cover),
+                        None => first_cover(client, &albums).await,
+                    }
+                } else {
+                    None
+                };
+                (
+                    id,
+                    WaveArtwork {
+                        title: metadata.title,
+                        image,
+                        background_color: metadata.background_color,
+                    },
+                )
+            }
+        })
+        .buffer_unordered(6)
+        .collect();
+    let (media, waves) = tokio::join!(media_future, wave_future);
     let images = |items: &[(String, Option<String>, Option<String>)]| -> Artwork {
         items
             .iter()
@@ -159,6 +201,6 @@ pub(super) async fn fetch(
     CatalogArtwork {
         tracks: images(&tracks),
         playlists: images(&playlists),
-        waves: images(&waves),
+        waves,
     }
 }

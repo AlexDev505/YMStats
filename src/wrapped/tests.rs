@@ -189,12 +189,20 @@ async fn archived_wave_presets_share_the_top_sources_and_have_offline_placeholde
 fn wave_title_and_cover_are_optional_independently() -> Result<()> {
     let theme = Resources::built_in().load("prism")?;
     let mut covers = CatalogArtwork::default();
-    covers
-        .waves
-        .insert("activity:relax".into(), (Some("Отдыхаю".into()), None));
+    covers.waves.insert(
+        "activity:relax".into(),
+        artwork::WaveArtwork {
+            title: Some("Отдыхаю".into()),
+            ..Default::default()
+        },
+    );
     covers.waves.insert(
         "mood:sad".into(),
-        (None, Some("data:image/png;base64,dGVzdA==".into())),
+        artwork::WaveArtwork {
+            image: Some("data:image/png;base64,dGVzdA==".into()),
+            background_color: Some("#6FC3E0".into()),
+            ..Default::default()
+        },
     );
     let items = [
         Source {
@@ -211,8 +219,55 @@ fn wave_title_and_cover_are_optional_independently() -> Result<()> {
     let html = sources(&theme, &items, &covers, &mut StdRng::seed_from_u64(42))?;
     assert!(html.contains("wave-generic") && html.contains(">Отдыхаю</b>"));
     assert!(html.contains("data:image/png;base64,dGVzdA=="));
+    assert!(html.contains("--wave-background:#6FC3E0"));
     assert!(html.contains(">Волна по настроению</b>"));
     assert!(!html.contains("wave-rain"));
+    Ok(())
+}
+
+#[test]
+fn wave_cover_candidates_come_from_albums_played_in_that_wave_and_period() -> Result<()> {
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    let path = dir.path().join("history.sqlite3");
+    archive(&path)?;
+    let db = Connection::open(&path)?;
+    db.execute_batch(
+        "INSERT INTO albums VALUES
+           ('a', 'First album', 2026, NULL, 'avatars.yandex.net/first/%%'),
+           ('b', 'Second album', 2026, NULL, 'avatars.yandex.net/second/%%'),
+           ('c', 'Unrelated', 2026, NULL, 'avatars.yandex.net/unrelated/%%');
+         INSERT INTO contexts VALUES ('wave', 'wave', NULL, NULL, NULL, 'query-2-vibe:123'),
+           ('other', 'q2v_wave', NULL, NULL, NULL, 'q2v:older-wave');
+         INSERT INTO history_entries VALUES
+           ('wave-1', '2026-12-15', '3', '3', 'a', 'wave', '2026-12-15T02:00:00+00:00'),
+           ('wave-2', '2026-12-15', '3', '3', 'b', 'wave', '2026-12-15T02:10:00+00:00'),
+           ('wave-3', '2026-12-15', '3', '3', 'b', 'wave', '2026-12-15T02:20:00+00:00'),
+           ('wave-4', '2026-12-14', '3', '3', 'c', 'wave', '2026-12-14T02:00:00+00:00'),
+           ('wave-5', '2026-12-15', '3', '3', 'c', 'other', '2026-12-15T02:00:00+00:00');",
+    )?;
+    drop(db);
+    let date = parse_date("2026-12-15")?;
+    let report = compute_metrics_with_monthly(
+        &path,
+        MetricsOptions {
+            start_date: Some(date),
+            end_date: Some(date),
+            include_all_contexts: true,
+            ..Default::default()
+        },
+        false,
+    )?;
+    assert_eq!(
+        report["wave_album_covers"]["query-2-vibe:123"],
+        serde_json::json!([
+            "avatars.yandex.net/second/%%",
+            "avatars.yandex.net/first/%%"
+        ]),
+    );
+    assert_eq!(
+        report["wave_album_covers"]["q2v:older-wave"],
+        serde_json::json!(["avatars.yandex.net/unrelated/%%"])
+    );
     Ok(())
 }
 

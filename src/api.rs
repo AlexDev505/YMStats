@@ -162,13 +162,19 @@ impl WavePreset {
 #[derive(Default)]
 pub(crate) struct WaveMetadata {
     pub title: Option<String>,
-    pub cover_uri: Option<String>,
+    pub cover_uris: Vec<String>,
+    pub background_color: Option<String>,
 }
 
 impl WaveMetadata {
     fn fill_missing(&mut self, other: Self) {
         self.title = self.title.take().or(other.title);
-        self.cover_uri = self.cover_uri.take().or(other.cover_uri);
+        self.background_color = self.background_color.take().or(other.background_color);
+        for uri in other.cover_uris {
+            if !self.cover_uris.contains(&uri) {
+                self.cover_uris.push(uri);
+            }
+        }
     }
 }
 
@@ -183,6 +189,7 @@ struct StationId {
 #[serde(rename_all = "camelCase")]
 struct StationIcon {
     image_url: Option<String>,
+    background_color: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -192,26 +199,47 @@ struct Station {
     name: Option<String>,
     icon: Option<StationIcon>,
     geocell_icon: Option<StationIcon>,
+    mts_icon: Option<StationIcon>,
     full_image_url: Option<String>,
+    mts_full_image_url: Option<String>,
 }
 
 fn non_blank(value: Option<String>) -> Option<String> {
     value.filter(|text| !text.trim().is_empty())
 }
 
+fn wave_color(value: Option<&str>) -> Option<String> {
+    let color = value?.trim();
+    let hex = color.strip_prefix('#').unwrap_or(color);
+    (matches!(hex.len(), 3 | 6) && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| format!("#{hex}"))
+}
+
 impl Station {
-    fn metadata(self, custom_name: Option<String>) -> Option<(String, WaveMetadata)> {
+    fn metadata(
+        self,
+        custom_name: Option<String>,
+        image_uri: Option<String>,
+    ) -> Option<(String, WaveMetadata)> {
         let id = self.id?;
-        let cover_uri = [self.icon, self.geocell_icon]
+        let icons = [self.icon, self.geocell_icon, self.mts_icon];
+        let background_color = icons
+            .iter()
+            .flatten()
+            .find_map(|icon| wave_color(icon.background_color.as_deref()));
+        let cover_uris = icons
             .into_iter()
             .flatten()
-            .find_map(|icon| non_blank(icon.image_url))
-            .or_else(|| non_blank(self.full_image_url));
+            .map(|icon| icon.image_url)
+            .chain([self.full_image_url, image_uri, self.mts_full_image_url])
+            .filter_map(non_blank)
+            .collect();
         Some((
             format!("{}:{}", id.kind, id.tag.0),
             WaveMetadata {
                 title: non_blank(custom_name).or_else(|| non_blank(self.name)),
-                cover_uri,
+                cover_uris,
+                background_color,
             },
         ))
     }
@@ -222,11 +250,19 @@ impl Station {
 struct StationResult {
     station: Option<Station>,
     custom_name: Option<String>,
+    data: Option<StationData>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct StationData {
+    image_uri: Option<String>,
 }
 
 impl StationResult {
     fn metadata(self) -> Option<(String, WaveMetadata)> {
-        self.station?.metadata(self.custom_name)
+        self.station?
+            .metadata(self.custom_name, self.data.and_then(|data| data.image_uri))
     }
 }
 
@@ -262,6 +298,7 @@ struct WaveOption {
     serialized_seed: Option<String>,
     name: Option<String>,
     image_url: Option<String>,
+    background_color: Option<String>,
 }
 
 impl WaveSettings {
@@ -271,7 +308,7 @@ impl WaveSettings {
             .into_iter()
             .flatten()
             .flat_map(|block| block.items.into_iter().flatten())
-            .filter_map(|station| station.metadata(None));
+            .filter_map(|station| station.metadata(None, None));
         let presets = self
             .setting_restrictions
             .into_iter()
@@ -283,7 +320,8 @@ impl WaveSettings {
                     choice.serialized_seed?,
                     WaveMetadata {
                         title: non_blank(choice.name),
-                        cover_uri: non_blank(choice.image_url),
+                        cover_uris: non_blank(choice.image_url).into_iter().collect(),
+                        background_color: wave_color(choice.background_color.as_deref()),
                     },
                 ))
             });
@@ -623,5 +661,37 @@ impl YandexClient {
             .try_collect()
             .await?;
         Ok(items.into_iter().flatten().collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wave_metadata_accepts_hex_color_and_alternate_artwork() -> Result<()> {
+        let response: StationResult = serde_json::from_value(serde_json::json!({
+            "station": {
+                "id": {"type": "activity", "tag": "fall-asleep"},
+                "icon": {"backgroundColor": "3779BC", "imageUrl": "avatars.yandex.net/icon/%%"},
+                "fullImageUrl": "avatars.yandex.net/full/%%"
+            },
+            "data": {"imageUri": "avatars.yandex.net/data/%%"}
+        }))?;
+        let (seed, metadata) = response
+            .metadata()
+            .context("В тесте не разобрана станция")?;
+        assert_eq!(seed, "activity:fall-asleep");
+        assert_eq!(metadata.background_color.as_deref(), Some("#3779BC"));
+        assert_eq!(
+            metadata.cover_uris,
+            [
+                "avatars.yandex.net/icon/%%",
+                "avatars.yandex.net/full/%%",
+                "avatars.yandex.net/data/%%"
+            ]
+        );
+        assert!(wave_color(Some("#fff; color:red")).is_none());
+        Ok(())
     }
 }

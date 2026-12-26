@@ -232,11 +232,12 @@ body { margin: 0; padding: 2rem; }
 .illustrated li { grid-template-columns: 1.35cqw 2.55cqw minmax(0, 1fr) auto; min-height: 3cqw; }
 .thumb { display: block; width: 100%; aspect-ratio: 1; border-radius: var(--thumbnail-radius); object-fit: cover; }
 .placeholder { background: repeating-linear-gradient(45deg, var(--accent) 0 15%, var(--paper) 15% 30%); }
+.wave-image { background-color: var(--wave-background, #393350); object-fit: contain; }
 .wave-placeholder { position: relative; overflow: hidden; }
-.wave-generic { background: repeating-radial-gradient(ellipse at 36% 65%, #bad8fb 0 5%, transparent 5% 24%), linear-gradient(145deg, #274272, #7687b6); }
-.wave-sleep { background: radial-gradient(circle at 76% 22%, #ffe9be 0 3%, transparent 4%), radial-gradient(circle at 19% 67%, #f4d2fd 0 2%, transparent 4%), linear-gradient(145deg, #20164f, #8455b7); }
+.wave-generic { background: repeating-radial-gradient(ellipse at 36% 65%, #bad8fb 0 5%, transparent 5% 24%), linear-gradient(145deg, #274272, var(--wave-background, #7687b6)); }
+.wave-sleep { background: radial-gradient(circle at 76% 22%, #ffe9be 0 3%, transparent 4%), radial-gradient(circle at 19% 67%, #f4d2fd 0 2%, transparent 4%), linear-gradient(145deg, #20164f, var(--wave-background, #8455b7)); }
 .wave-sleep::after { content: ""; position: absolute; top: 20%; left: 32%; width: 42%; height: 45%; border-bottom: .32cqw solid #ffe4b3; border-left: .32cqw solid #ffe4b3; border-radius: 50%; rotate: -20deg; }
-.wave-rain { background: repeating-linear-gradient(115deg, transparent 0 11%, #d0ebf978 12% 15%, transparent 16% 22%), linear-gradient(145deg, #26324d, #648db5); }
+.wave-rain { background: repeating-linear-gradient(115deg, transparent 0 11%, #d0ebf978 12% 15%, transparent 16% 22%), linear-gradient(145deg, #26324d, var(--wave-background, #648db5)); }
 .wave-rain::after { content: ""; position: absolute; bottom: 17%; left: 37%; width: 27%; height: 29%; background: #d6edfa; border-radius: 55% 0 55% 55%; rotate: -45deg; }
 
 .context-grid { display: grid; gap: 1.05cqw 1.25cqw; }
@@ -251,7 +252,7 @@ body { margin: 0; padding: 2rem; }
   display: grid; grid-template-columns: 2.9cqw minmax(0, 1fr) auto;
   align-items: center; gap: .45cqw;
 }
-.sources { --rank-name-size: .89em; --rank-detail-size: .7em; }
+.sources { --rank-name-size: .89em; --rank-name-fit: 385cqi; --rank-detail-size: .7em; }
 .sources strong { font-size: calc(.89em * var(--numbers-scale)); }
 .bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .14cqw .65cqw; margin-bottom: .47cqw; }
 .bars span { font-size: .95em; font-weight: 750; }
@@ -259,6 +260,7 @@ body { margin: 0; padding: 2rem; }
 .rail::before { content: ""; display: block; width: var(--fill); height: 100%; background: var(--ink); border-radius: inherit; }
 .contexts .rail::before { background: var(--accent); }
 .contexts .bars span { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
+.month .contexts h2 { margin-bottom: .65cqw; }
 .month .context-grid:has(.sources) { grid-template-columns: minmax(0, 1fr); }
 .month .contexts:has(.sources) .bars {
   display: grid;
@@ -266,6 +268,7 @@ body { margin: 0; padding: 2rem; }
   gap: .42cqw .85cqw;
 }
 .month .contexts:has(.sources) .bars li { margin-bottom: 0; }
+.month .contexts .sources { row-gap: .45cqw; }
 .month .sources li, .year .sources li { grid-template-columns: 2.35cqw minmax(0, 1fr) auto; }
 .month:has(.discoveries) .cover { --title-size: 4cqw; }
 .month:has(.discoveries) :is(.artists, .genres, .albums) { --heading-size: 2.15cqw; --padding-x: 1.65cqw; }

@@ -79,7 +79,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(0, 2.4fr);
   gap: 1cqw;
 }
-.month .press-contexts:has(.sources) { grid-template-columns: minmax(0, 1fr); }
+.month .press-contexts:has(.sources) { grid-template-columns: minmax(0, 1fr); row-gap: .7cqw; }
 .month .press-layout .contexts { --padding-y: 1.55cqw; --padding-x: 1.65cqw; }
 .press-sources:not(:has(.sources)) { display: none; }
 .press-sources { border-left: 1px solid currentColor; padding-left: 1cqw; }
