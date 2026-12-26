@@ -231,8 +231,11 @@ async fn monthly_pulse_includes_each_day_and_distinguishes_missing_from_zero() -
         let (_, pulse) = html.split_once(">Пульс периода</h2>").unwrap();
         let (pulse, _) = pulse.split_once("</section>").unwrap();
         assert_eq!(pulse.matches("<li title=").count(), days);
+        assert_eq!(pulse.matches("<ul class=\"column-chart\"").count(), 2);
+        assert_eq!(pulse.matches("class=\"chart-value\"").count(), days);
         assert!(pulse.contains("0 просл."));
         assert!(pulse.contains("нет данных"));
+        assert!(!pulse.contains("Штриховка"));
         assert!(pulse.contains(&format!(">{days}</span></li>")));
     }
     Ok(())

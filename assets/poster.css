@@ -279,10 +279,13 @@ body { margin: 0; padding: 2rem; }
   background: none;
   text-align: left;
 }
-.month .activity .column-chart { gap: .14cqw; }
-.month .activity .column-chart .chart-value { display: none; }
-.month .activity .column-chart li:not(:is(:first-child, :last-child, :nth-child(5n):not(:nth-last-child(2)))) > span:last-child { visibility: hidden; }
-.month .activity .column { height: 13cqw; }
+.month .activity { --padding-y: 1.4cqw; }
+.month .activity .column-chart { gap: .24cqw; margin-top: .55cqw; }
+.month .activity .chart-value { container-type: inline-size; }
+.month .activity .chart-value span {
+  font-size: min(1em, calc(150cqi / max(1, var(--value-length))));
+}
+.month .activity .column { height: 5.75cqw; }
 .month .discoveries .total { font-size: calc(4.25cqw * var(--numbers-scale)); margin-block: .2cqw .4cqw; }
 .discovery-tracks { --rank-name-size: .98em; --rank-detail-size: .76em; margin-top: .4cqw; }
 .discovery-tracks li { display: block; min-height: 0; }

@@ -42,5 +42,6 @@
   background: repeating-linear-gradient(-40deg, color-mix(in srgb, var(--ink) 13%, transparent) 0 1px, transparent 1px .43cqw);
 }
 .tide-channel.missing::before, .tide-channel.missing .tide-point { display: none; }
-.week .tide-channel, .month .activity .tide-channel { height: 13cqw; }
+.week .tide-channel { height: 13cqw; }
+.month .activity .tide-channel { height: 5.75cqw; }
 .months .tide-channel { height: 6.1cqw; }

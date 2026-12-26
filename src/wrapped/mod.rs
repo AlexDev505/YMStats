@@ -567,41 +567,56 @@ fn bars(theme: &Theme, values: &[(String, usize)]) -> Result<String> {
     theme.render("bars.html", &vars([("items", items)]))
 }
 
-fn columns(theme: &Theme, labels: &[impl AsRef<str>], points: &[Option<usize>]) -> Result<String> {
+fn columns(
+    theme: &Theme,
+    labels: &[impl AsRef<str>],
+    points: &[Option<usize>],
+    two_rows: bool,
+) -> Result<String> {
     if points.iter().all(Option::is_none) {
         return empty(theme, NO_DATA);
     }
     let max = points.iter().flatten().copied().max().unwrap_or(1).max(1);
-    let mut columns = String::new();
-    for (label, value) in labels.iter().zip(points) {
-        let label = label.as_ref();
-        let entries = value.map(number).unwrap_or_else(|| "—".into());
-        let tooltip = if value.is_some() {
-            format!("{label}: {entries} просл.")
-        } else {
-            format!("{label}: нет данных")
-        };
-        columns.push_str(&theme.render(
-            "column.html",
-            &vars([
-                ("entries", entries),
-                ("tooltip", escape(&tooltip)),
-                (
-                    "missing",
-                    if value.is_none() { "missing" } else { "" }.into(),
-                ),
-                (
-                    "fill",
-                    percent(value.unwrap_or_default() as f64 / max as f64),
-                ),
-                ("label", escape(label)),
-            ]),
+    let row_size = if two_rows {
+        labels.len().div_ceil(2)
+    } else {
+        labels.len()
+    };
+    let mut chart = String::new();
+    for (labels, points) in labels.chunks(row_size).zip(points.chunks(row_size)) {
+        let mut columns = String::new();
+        for (label, value) in labels.iter().zip(points) {
+            let label = label.as_ref();
+            let entries = value.map(number).unwrap_or_else(|| "—".into());
+            let tooltip = if value.is_some() {
+                format!("{label}: {entries} просл.")
+            } else {
+                format!("{label}: нет данных")
+            };
+            columns.push_str(&theme.render(
+                "column.html",
+                &vars([
+                    ("value_length", entries.chars().count().to_string()),
+                    ("entries", entries),
+                    ("tooltip", escape(&tooltip)),
+                    (
+                        "missing",
+                        if value.is_none() { "missing" } else { "" }.into(),
+                    ),
+                    (
+                        "fill",
+                        percent(value.unwrap_or_default() as f64 / max as f64),
+                    ),
+                    ("label", escape(label)),
+                ]),
+            )?);
+        }
+        chart.push_str(&theme.render(
+            "column-chart.html",
+            &vars([("columns", columns), ("count", row_size.to_string())]),
         )?);
     }
-    theme.render(
-        "column-chart.html",
-        &vars([("columns", columns), ("count", labels.len().to_string())]),
-    )
+    Ok(chart)
 }
 
 fn note(theme: &Theme, text: &str) -> Result<String> {
@@ -641,7 +656,7 @@ fn activity(
                 (label, day_values.get(&day).copied())
             })
             .unzip();
-        columns(theme, &labels, &points)?
+        columns(theme, &labels, &points, monthly)?
     } else {
         days.sort_by_key(|(date, entries)| (std::cmp::Reverse(*entries), *date));
         let values: Vec<_> = days
@@ -651,7 +666,6 @@ fn activity(
             .collect();
         bars(theme, &values)?
     };
-    let has_missing_days = (days.len() as i64) < (last - first).num_days() + 1;
     let (peak, entries) = days
         .into_iter()
         .max_by_key(|(date, entries)| (*entries, std::cmp::Reverse(*date)))
@@ -665,11 +679,7 @@ fn activity(
         }
         note(theme, &text)?
     };
-    let mut result = caption + &chart;
-    if monthly && has_missing_days {
-        result.push_str(&note(theme, "Штриховка · нет данных за день")?);
-    }
-    Ok(result)
+    Ok(caption + &chart)
 }
 
 struct Poster<'a> {
@@ -833,6 +843,7 @@ impl Poster<'_> {
                     "дек",
                 ],
                 &counts,
+                false,
             )?;
             tiles.insert("months", ("Год по месяцам", month_chart));
         }
