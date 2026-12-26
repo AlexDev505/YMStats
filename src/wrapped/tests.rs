@@ -23,6 +23,152 @@ fn archive(path: &Path) -> Result<()> {
 }
 
 #[tokio::test]
+async fn daily_highlights_fit_optional_theme_slot_and_use_archive_history() -> Result<()> {
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    let path = dir.path().join("history.sqlite3");
+    archive(&path)?;
+    let db = Connection::open(&path)?;
+    for (id, genre, plays, previous) in [
+        ("return", "rock", 12, Some("2026-10-29")),
+        ("pop", "pop", 12, Some("2026-12-14")),
+        ("jazz", "jazz", 3, Some("2026-12-14")),
+        ("too-few", "folk", 2, Some("2026-10-01")),
+        ("new", "pop", 5, None),
+        ("quiet", "pop", 2, None),
+        ("loud", "pop", 3, None),
+    ] {
+        db.execute("INSERT INTO tracks VALUES (?1, ?1, 180000)", [id])?;
+        db.execute(
+            "INSERT INTO artists VALUES (?1, ?2)",
+            (id, format!("Artist {id}")),
+        )?;
+        db.execute("INSERT INTO track_artists VALUES (?1, ?1)", [id])?;
+        db.execute("INSERT INTO album_genres VALUES (?1, ?2)", (id, genre))?;
+        if let Some(date) = previous {
+            db.execute(
+                "INSERT INTO history_entries VALUES (?1, ?2, ?1, ?1, ?1, NULL, ?2)",
+                (id, date),
+            )?;
+        }
+        for play in 0..plays {
+            db.execute(
+                "INSERT INTO history_entries VALUES
+                    (?1, '2026-12-15', ?2, ?2, ?2, NULL, '2026-12-15T01:00:00+00:00')",
+                (format!("{id}-{play}"), id),
+            )?;
+        }
+    }
+    let themes = dir.path().join("themes");
+    let theme = themes.join("custom");
+    let templates = theme.join("templates");
+    fs::create_dir_all(&templates)?;
+    fs::write(theme.join("theme.json"), r#"{"name":"Custom"}"#)?;
+    let layout = templates.join("layout-day.html");
+    let render = async |style, date| {
+        render_poster(
+            &path,
+            PosterRange::calendar(Period::Day, parse_date(date)?)?,
+            PosterOptions {
+                style,
+                themes_dir: Some(&themes),
+                seed: Some(42),
+                ..Default::default()
+            },
+        )
+        .await
+    };
+    let day = render("prism", "2026-12-15").await?.html()?;
+    assert_eq!(day.matches("<article class=\"extra-card").count(), 3);
+    for slot in ["extra_discoveries", "extra_returned", "extra_unexpected"] {
+        assert!(day.contains(&format!("class=\"tile extra-tile {slot} ")));
+    }
+    assert!(day.contains("Перерыв 47\u{a0}дн."));
+    assert!(day.contains("Редкий жанр: jazz (7,7%)"));
+    assert!(day.contains("<strong>4</strong> новых трека"));
+    assert!(day.contains("<strong>3</strong> новых исполнителя"));
+    let (_, discoveries) = day
+        .split_once("class=\"extra-card extra-discoveries\"")
+        .unwrap();
+    let (discoveries, _) = discoveries.split_once("</article>").unwrap();
+    assert_eq!(discoveries.matches("<li ").count(), 3);
+    let first = discoveries.find(">new</b>").unwrap();
+    let second = discoveries.find(">loud</b>").unwrap();
+    let third = discoveries.find(">quiet</b>").unwrap();
+    assert!(first < second && second < third);
+    assert!(discoveries.contains(">Artist loud</small>"));
+    assert!(!discoveries.contains("Last track"));
+
+    fs::write(
+        &layout,
+        "<div class='custom-layout'>$cover $tracks $artists $contexts</div>",
+    )?;
+    let old_theme = render("custom", "2026-12-15").await?;
+    assert_eq!(old_theme.warning(), None);
+    assert!(!old_theme.html()?.contains("class=\"tile extras "));
+
+    fs::write(
+        &layout,
+        "<div class='custom-layout'>$cover $tracks $extras $artists $contexts</div>",
+    )?;
+    let custom = render("custom", "2026-12-15").await?;
+    assert_eq!(custom.warning(), None);
+    let custom = custom.html()?;
+    assert!(
+        custom.find("class=\"tile extras ").unwrap()
+            < custom.find("class=\"tile artists ").unwrap()
+    );
+    let empty = render("custom", "2026-12-16").await?;
+    assert_eq!(empty.warning(), None);
+    assert!(!empty.html()?.contains("class=\"tile extras "));
+
+    fs::write(
+        &layout,
+        "$cover $tracks $artists $contexts <div title=\"$extras\"></div>",
+    )?;
+    assert!(render("custom", "2026-12-15").await?.warning().is_some());
+
+    fs::write(
+        &layout,
+        "$cover $tracks $artists $extra_unexpected $contexts $extra_discoveries",
+    )?;
+    let custom = render("custom", "2026-12-15").await?;
+    assert_eq!(custom.warning(), None);
+    let custom = custom.html()?;
+    let unexpected = custom
+        .find("class=\"tile extra-tile extra_unexpected ")
+        .unwrap();
+    let contexts = custom.find("class=\"tile contexts ").unwrap();
+    let discoveries = custom
+        .find("class=\"tile extra-tile extra_discoveries ")
+        .unwrap();
+    assert!(unexpected < contexts && contexts < discoveries);
+    assert!(!custom.contains("class=\"tile extra-tile extra_returned "));
+    assert!(
+        !render("custom", "2026-12-16")
+            .await?
+            .html()?
+            .contains("class=\"tile extra-tile ")
+    );
+
+    db.execute(
+        "UPDATE history_entries SET date='2026-10-01' WHERE id='jazz'",
+        [],
+    )?;
+    let combined = render("prism", "2026-12-15").await?.html()?;
+    assert_eq!(combined.matches("<article class=\"extra-card").count(), 2);
+    assert!(combined.contains("Перерыв 75\u{a0}дн. · Редкий жанр: jazz (7,7%)"));
+    let custom = render("custom", "2026-12-15").await?.html()?;
+    assert!(custom.contains("class=\"tile extra-tile extra_unexpected "));
+
+    fs::write(
+        &layout,
+        "$cover $tracks $artists $contexts $extras $extra_discoveries",
+    )?;
+    assert!(render("custom", "2026-12-15").await?.warning().is_some());
+    Ok(())
+}
+
+#[tokio::test]
 async fn rolling_week_includes_both_dates_and_preserves_day_order() -> Result<()> {
     let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
     let path = dir.path().join("history.sqlite3");
@@ -247,7 +393,7 @@ fn wave_cover_candidates_come_from_albums_played_in_that_wave_and_period() -> Re
     )?;
     drop(db);
     let date = parse_date("2026-12-15")?;
-    let report = compute_metrics_with_monthly(
+    let report = compute_metrics_with_details(
         &path,
         MetricsOptions {
             start_date: Some(date),
@@ -255,7 +401,7 @@ fn wave_cover_candidates_come_from_albums_played_in_that_wave_and_period() -> Re
             include_all_contexts: true,
             ..Default::default()
         },
-        false,
+        MetricsDetails::Standard,
     )?;
     assert_eq!(
         report["wave_album_covers"]["query-2-vibe:123"],

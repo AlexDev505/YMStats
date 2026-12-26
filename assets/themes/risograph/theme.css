@@ -28,6 +28,8 @@
     "cover cover cover cover cover tracks tracks tracks tracks tracks tracks tracks"
     "contexts contexts contexts contexts contexts contexts contexts artists artists artists artists artists";
 }
+.day .press-layout > .day-contexts-stack { grid-area: contexts; }
+.day .press-layout > .day-artists-stack { grid-area: artists; }
 .day .press-layout .tracks .ranking { --rank-name-size: 1.18em; --rank-detail-size: .75em; }
 .week .press-layout {
   grid-template-areas:

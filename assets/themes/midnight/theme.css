@@ -30,6 +30,8 @@
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
+:is(.day:has(.extras), .day .day-artists-stack:has(> .extra_discoveries)) .artists .night-ledger-head { padding-block: .2cqw; }
+:is(.day:has(.extras), .day .day-artists-stack:has(> .extra_discoveries)) .artists .night-entry { min-height: 2.08cqw; }
 .year :is(.tracks, .artists, .albums) .night-ledger-head { padding-block: .16cqw; }
 .year :is(.artists, .albums) { --padding-y: 1.05cqw; }
 .year .albums .ranking { --rank-name-size: .9em; }

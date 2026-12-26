@@ -32,6 +32,12 @@ const SECTIONS: [&str; 9] = [
     "months",
     "discoveries",
 ];
+const DAILY_OPTIONAL_SECTIONS: &[&str] = &[
+    "extras",
+    "extra_discoveries",
+    "extra_returned",
+    "extra_unexpected",
+];
 
 pub(super) type Vars = BTreeMap<String, String>;
 
@@ -456,7 +462,8 @@ impl Settings {
         }
         for (name, section) in &self.sections {
             ensure!(
-                SECTIONS.contains(&name.as_str()),
+                SECTIONS.contains(&name.as_str())
+                    || DAILY_OPTIONAL_SECTIONS.contains(&name.as_str()),
                 "Неизвестный блок: {name}"
             );
             ensure!(
@@ -649,6 +656,7 @@ pub(super) struct LayoutTemplate {
     pub source: String,
     pub custom_positioning: bool,
     pub rows: &'static [geometry::SectionRow],
+    pub extra_slots: Vec<&'static str>,
 }
 
 impl Theme {
@@ -688,13 +696,18 @@ impl Theme {
             None => self.standard_template(name)?,
         };
         let rows = geometry::rows(period, true);
-        let rows = check_layout(&source, &geometry::names(rows))
-            .map(|()| rows)
+        let optional = if period == Period::Day {
+            DAILY_OPTIONAL_SECTIONS
+        } else {
+            &[]
+        };
+        let (rows, extra_slots) = check_layout(&source, &geometry::names(rows), optional)
+            .map(|extra_slots| (rows, extra_slots))
             .or_else(|error| {
                 if period == Period::Month {
                     let legacy = geometry::rows(period, false);
-                    check_layout(&source, &geometry::names(legacy))
-                        .map(|()| legacy)
+                    check_layout(&source, &geometry::names(legacy), &[])
+                        .map(|extra_slots| (legacy, extra_slots))
                         .map_err(|_| error)
                 } else {
                     Err(error)
@@ -705,6 +718,7 @@ impl Theme {
             source,
             custom_positioning,
             rows,
+            extra_slots,
         })
     }
 
@@ -713,16 +727,27 @@ impl Theme {
             .asset(&format!("templates/{name}"))?
             .context("Отсутствует штатная компоновка")?;
         let rows = geometry::rows(period, true);
-        check_layout(&source, &geometry::names(rows)).with_context(|| format!("Шаблон {name}"))?;
+        let optional = if period == Period::Day {
+            DAILY_OPTIONAL_SECTIONS
+        } else {
+            &[]
+        };
+        let extra_slots = check_layout(&source, &geometry::names(rows), optional)
+            .with_context(|| format!("Шаблон {name}"))?;
         Ok(LayoutTemplate {
             source,
             custom_positioning: false,
             rows,
+            extra_slots,
         })
     }
 }
 
-fn check_layout(template: &str, blocks: &[&str]) -> Result<()> {
+fn check_layout(
+    template: &str,
+    blocks: &[&str],
+    optional: &[&'static str],
+) -> Result<Vec<&'static str>> {
     let text = fragment_text(template)?;
     // Choose a delimiter absent even from decoded text, so literal text cannot
     // count as a slot and mask a placeholder in an attribute or comment.
@@ -732,18 +757,37 @@ fn check_layout(template: &str, blocks: &[&str]) -> Result<()> {
     }
     let markers: Vars = blocks
         .iter()
-        .map(|&name| (name.to_owned(), format!("{delimiter}{name}{delimiter}")))
+        .copied()
+        .chain(optional.iter().copied())
+        .map(|name| (name.to_owned(), format!("{delimiter}{name}{delimiter}")))
         .collect();
     let marked = substitute(template, &markers)?;
     let text = fragment_text(&marked)?;
     ensure!(
-        markers.values().all(|marker| {
+        blocks.iter().all(|&block| {
+            let marker = &markers[block];
             marked.matches(marker).count() == 1 && text.matches(marker).count() == 1
         }),
         "Каждый блок должен встречаться один раз между тегами: {}",
         blocks.join(", ")
     );
-    Ok(())
+    let mut present = Vec::new();
+    for &name in optional {
+        let marker = &markers[name];
+        let count = marked.matches(marker).count();
+        ensure!(
+            count <= 1 && text.matches(marker).count() == count,
+            "Необязательный блок ${name} должен встречаться не более одного раза между тегами"
+        );
+        if count == 1 {
+            present.push(name);
+        }
+    }
+    ensure!(
+        present.len() <= 1 || !present.contains(&"extras"),
+        "Используйте либо $extras, либо отдельные подстановки для карточек"
+    );
+    Ok(present)
 }
 
 pub(super) fn substitute(source: &str, vars: &Vars) -> Result<String> {

@@ -21,7 +21,7 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde_json::Value;
 
 use crate::api::WavePreset;
-use crate::metrics::compute_metrics_with_monthly;
+use crate::metrics::{MetricsDetails, compute_metrics_with_details};
 use crate::{MetricsOptions, YandexClient, parse_date};
 use artwork::{Artwork, CatalogArtwork};
 use theme::{LayoutTemplate, Resources, Theme, Vars, escape, percent, substitute, vars};
@@ -270,6 +270,15 @@ fn number(n: usize) -> String {
     formatted
 }
 
+fn plural(count: usize, forms: [&str; 3]) -> &str {
+    match (count % 100, count % 10) {
+        (11..=14, _) => forms[2],
+        (_, 1) => forms[0],
+        (_, 2..=4) => forms[1],
+        _ => forms[2],
+    }
+}
+
 fn empty(theme: &Theme, message: &str) -> Result<String> {
     theme.render("empty.html", &vars([("text", escape(message))]))
 }
@@ -340,12 +349,7 @@ impl RankingValue {
                     (_, hours, minutes) => format!("{hours}\u{a0}ч\u{a0}{minutes}\u{a0}мин"),
                 };
                 let tracks = value(item, "unique_tracks");
-                let label = match (tracks % 100, tracks % 10) {
-                    (11..=14, _) => "треков",
-                    (_, 1) => "трек",
-                    (_, 2..=4) => "трека",
-                    _ => "треков",
-                };
+                let label = plural(tracks, ["трек", "трека", "треков"]);
                 format!("{}\u{a0}{label}\u{a0}{time}", number(tracks))
             }
         }
@@ -419,7 +423,7 @@ fn ranked(
     )
 }
 
-fn repeated_discoveries(theme: &Theme, items: &[Value]) -> Result<String> {
+fn discovery_tracks(theme: &Theme, items: &[Value]) -> Result<String> {
     let mut tracks = String::new();
     for item in items {
         let name = item["title"]
@@ -750,6 +754,118 @@ struct Poster<'a> {
 }
 
 impl Poster<'_> {
+    fn daily_extras(&self, slots: &[&str]) -> Result<Vec<(&'static str, String)>> {
+        let highlights = &self.report["daily_highlights"];
+        let mut cards = Vec::new();
+        let grouped = slots.contains(&"extras");
+        let requested = |slot| grouped || slots.contains(&slot);
+        let tracks = value(highlights, "new_tracks");
+        let artists = value(highlights, "new_artists");
+        if requested("extra_discoveries") && (tracks > 0 || artists > 0) {
+            let top_tracks = rows(&highlights["top_new_tracks"]);
+            let top_tracks = if top_tracks.is_empty() {
+                String::new()
+            } else {
+                discovery_tracks(self.theme, top_tracks)?
+            };
+            cards.push((
+                "extra_discoveries",
+                self.theme.render(
+                    "extra-discoveries.html",
+                    &vars([
+                        ("tracks", number(tracks)),
+                        ("artists", number(artists)),
+                        ("top_tracks", top_tracks),
+                        (
+                            "track_label",
+                            plural(tracks, ["новый трек", "новых трека", "новых треков"]).into(),
+                        ),
+                        (
+                            "artist_label",
+                            plural(
+                                artists,
+                                [
+                                    "новый исполнитель",
+                                    "новых исполнителя",
+                                    "новых исполнителей",
+                                ],
+                            )
+                            .into(),
+                        ),
+                    ]),
+                )?,
+            ));
+        }
+        let returned = &highlights["returned"];
+        let unexpected = &highlights["unexpected"];
+        let combined = requested("extra_returned")
+            && requested("extra_unexpected")
+            && !returned.is_null()
+            && returned["track_id"] == unexpected["track_id"];
+        for (slot, kind, heading, item) in [
+            ("extra_returned", "returned", "Вернувшийся трек", returned),
+            (
+                "extra_unexpected",
+                "unexpected",
+                "Неожиданный трек",
+                unexpected,
+            ),
+        ] {
+            let Some(id) = item["track_id"].as_str() else {
+                continue;
+            };
+            if !requested(slot) || (combined && kind == "unexpected") {
+                continue;
+            }
+            let title = item["title"]
+                .as_str()
+                .filter(|title| !title.is_empty())
+                .unwrap_or("Трек без названия");
+            let artists = track_artists(item);
+            let mut facts = Vec::new();
+            if let Some(gap) = item["gap_days"].as_u64() {
+                facts.push(format!("Перерыв {gap}\u{a0}дн."));
+            }
+            if (kind == "unexpected" || combined)
+                && let (Some(genre), Some(share)) = (
+                    unexpected["genre"].as_str(),
+                    unexpected["genre_share"].as_f64(),
+                )
+            {
+                let percent = format!("{:.1}", 100. * share);
+                let percent = percent.trim_end_matches(".0").replace('.', ",");
+                facts.push(format!("Редкий жанр: {genre} ({percent}%)"));
+            }
+            facts.push(format!("{}\u{a0}просл.", number(value(item, "entries"))));
+            cards.push((
+                slot,
+                self.theme.render(
+                    "extra-track.html",
+                    &vars([
+                        ("kind", kind.into()),
+                        ("heading", heading.into()),
+                        ("title", escape(title)),
+                        ("title_length", title.chars().count().to_string()),
+                        ("artists", escape(&artists)),
+                        ("artist_length", artists.chars().count().to_string()),
+                        ("facts", escape(&facts.join(" · "))),
+                        (
+                            "thumb",
+                            thumb(
+                                self.theme,
+                                self.covers
+                                    .tracks
+                                    .get(id)
+                                    .and_then(|(_, image)| image.as_deref()),
+                            )?,
+                        ),
+                    ]),
+                )?,
+            ));
+        }
+        Ok(cards)
+    }
+
     fn sections(
         &self,
         seed: u64,
@@ -915,7 +1031,7 @@ impl Poster<'_> {
             )?;
             let repeated = rows(&report["repeated_discoveries"]);
             if self.period == Period::Month && !repeated.is_empty() {
-                discoveries.push_str(&repeated_discoveries(theme, repeated)?);
+                discoveries.push_str(&discovery_tracks(theme, repeated)?);
             }
             tiles.insert("discoveries", ("Музыкальные открытия", discoveries));
         }
@@ -940,23 +1056,72 @@ impl Poster<'_> {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut settings = theme.settings.clone();
         settings.resolve(&mut rng);
-        let names = geometry::names(layout.rows);
+        let cards = self.daily_extras(&layout.extra_slots)?;
+        let grouped = layout.extra_slots.contains(&"extras") && !cards.is_empty();
+        let mut extras: Vec<_> = if grouped {
+            vec![(
+                "extras",
+                cards.len(),
+                cards.into_iter().map(|(_, body)| body).collect::<String>(),
+            )]
+        } else {
+            cards
+                .into_iter()
+                .map(|(name, body)| (name, 1, body))
+                .collect()
+        };
+        let extra_names: Vec<_> = extras.iter().map(|&(name, _, _)| name).collect();
+        let rows = if grouped {
+            geometry::DAY_WITH_EXTRAS
+        } else {
+            layout.rows
+        };
+        let mut names = geometry::names(layout.rows);
         let contents = self.sections(seed, &names)?;
-        let mut shapes = geometry::shapes(layout.rows, &settings, &mut rng);
-        let mut tiles = BTreeMap::new();
-        for (name, (pattern, variables)) in names
+        let mut shapes = geometry::shapes(
+            rows,
+            if grouped { &[] } else { &extra_names },
+            &settings,
+            &mut rng,
+        );
+        let mut appearances = geometry::appearances(&names, &settings, &mut rng);
+        appearances.extend(geometry::appearances(&extra_names, &settings, &mut rng));
+        names.extend(extra_names);
+        let mut tiles: Vars = layout
+            .extra_slots
             .iter()
-            .zip(geometry::appearances(&names, &settings, &mut rng))
-        {
-            let (default, body) = &contents[name];
+            .map(|&name| (name.into(), String::new()))
+            .collect();
+        for (name, (pattern, variables)) in names.iter().zip(appearances) {
             let title = settings
                 .sections
                 .get(*name)
-                .and_then(|sub| sub.title.as_deref())
-                .unwrap_or(default);
+                .and_then(|sub| sub.title.as_deref());
             let mut merged = shapes.remove(name).unwrap();
             merged.extend(variables);
             let style = theme.render("tile-style.txt", &merged)?;
+            if let Some((_, count, body)) = extras.iter_mut().find(|extra| extra.0 == *name) {
+                let (template, default) = match *name {
+                    "extra_discoveries" => ("extra-tile.html", "Музыкальные открытия"),
+                    "extra_returned" => ("extra-tile.html", "Вернувшийся трек"),
+                    "extra_unexpected" => ("extra-tile.html", "Неожиданный трек"),
+                    _ => ("extras-tile.html", "Дополнительные карточки"),
+                };
+                let tile = theme.render(
+                    template,
+                    &vars([
+                        ("name", (*name).into()),
+                        ("style", escape(&style)),
+                        ("pattern_class", pattern),
+                        ("title", escape(title.unwrap_or(default))),
+                        ("count", count.to_string()),
+                        ("body", std::mem::take(body)),
+                    ]),
+                )?;
+                tiles.insert((*name).to_owned(), tile);
+                continue;
+            }
+            let (default, body) = &contents[name];
             let is_cover = *name == "cover";
             let label = if is_cover {
                 theme.render("label.html", &vars([("text", escape(&label))]))?
@@ -971,7 +1136,7 @@ impl Poster<'_> {
                     ("style", escape(&style)),
                     ("label", label),
                     ("heading", if is_cover { "h1" } else { "h2" }.into()),
-                    ("title", escape(title)),
+                    ("title", escape(title.unwrap_or(default))),
                     ("body", body.clone()),
                 ]),
             )?;
@@ -1028,7 +1193,7 @@ pub async fn render_poster(
     let archive = archive.as_ref().to_owned();
     let resources = Resources::new(options.themes_dir, options.assets_dir)?;
     let report = tokio::task::spawn_blocking(move || {
-        compute_metrics_with_monthly(
+        compute_metrics_with_details(
             archive,
             MetricsOptions {
                 start_date: Some(bounds.0),
@@ -1036,7 +1201,11 @@ pub async fn render_poster(
                 limit: 5,
                 include_all_contexts: true,
             },
-            period == Period::Month,
+            match period {
+                Period::Day => MetricsDetails::DailyHighlights,
+                Period::Month => MetricsDetails::MonthlyDiscoveries,
+                _ => MetricsDetails::Standard,
+            },
         )
     })
     .await??;
@@ -1052,6 +1221,11 @@ pub async fn render_poster(
                 .filter(|source| source.kind == "track_wave")
                 .map(|source| source.id.clone()),
         );
+        tracks.extend(["returned", "unexpected"].into_iter().filter_map(|kind| {
+            report["daily_highlights"][kind]["track_id"]
+                .as_str()
+                .map(str::to_owned)
+        }));
         let playlists = source_info
             .iter()
             .filter(|source| matches!(source.kind, "playlist" | "playlist_wave"))

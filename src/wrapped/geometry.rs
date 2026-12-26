@@ -11,12 +11,14 @@ const HEIGHT: f64 = 900.;
 pub(super) type SectionRow = (f64, &'static [(&'static str, f64)]);
 type Point = (f64, f64);
 
+const DAY_TOP: SectionRow = (480., &[("cover", 720.), ("tracks", 880.)]);
+const DAY_LOWER: &[(&str, f64)] = &[("artists", 620.), ("contexts", 980.)];
+pub(super) const DAY_WITH_EXTRAS: &[SectionRow] =
+    &[DAY_TOP, (776., DAY_LOWER), (900., &[("extras", 1600.)])];
+
 pub(super) fn rows(period: Period, monthly_discoveries: bool) -> &'static [SectionRow] {
     match period {
-        Period::Day => &[
-            (480., &[("cover", 720.), ("tracks", 880.)]),
-            (900., &[("artists", 620.), ("contexts", 980.)]),
-        ],
+        Period::Day => &[DAY_TOP, (900., DAY_LOWER)],
         Period::Week => &[
             (
                 445.,
@@ -100,6 +102,23 @@ fn segment(edge: &[Point], left: f64, right: f64) -> Vec<Point> {
         )
         .chain(std::iter::once((right, height_at(edge, right))))
         .collect()
+}
+
+fn split_side(side: &[Point], y: f64) -> (Vec<Point>, Vec<Point>) {
+    let index = side.partition_point(|&(_, height)| height < y);
+    let (ax, ay) = side[index - 1];
+    let (bx, by) = side[index];
+    let joint = (ax + (bx - ax) * (y - ay) / (by - ay), y);
+    let upper = side[..index].iter().copied().chain([joint]).collect();
+    let lower = std::iter::once(joint)
+        .chain(
+            side[index..]
+                .iter()
+                .copied()
+                .filter(|&(_, height)| height > y),
+        )
+        .collect();
+    (upper, lower)
 }
 
 fn sample(range: [f64; 2], enabled: bool, rng: &mut impl Rng) -> f64 {
@@ -203,6 +222,7 @@ fn polygon(top: Vec<Point>, right: &[Point], bottom: Vec<Point>, left: &[Point],
 
 pub(super) fn shapes(
     rows: &[SectionRow],
+    daily_extras: &[&str],
     theme: &Settings,
     rng: &mut impl Rng,
 ) -> BTreeMap<&'static str, Vars> {
@@ -219,7 +239,14 @@ pub(super) fn shapes(
     };
     let mut top = vec![(0., 0.), (WIDTH, 0.)];
     for (row_index, (y, sections)) in rows.iter().enumerate() {
-        let bottom = horizontal(*y, mode, layout.vertical_jitter, &mut swing);
+        let next_is_extras = rows
+            .get(row_index + 1)
+            .is_some_and(|(_, tiles)| tiles[0].0 == "extras");
+        let bottom = if next_is_extras {
+            vec![(0., *y), (WIDTH, *y)]
+        } else {
+            horizontal(*y, mode, layout.vertical_jitter, &mut swing)
+        };
         let mut x = 0.;
         let boundaries: Vec<_> = std::iter::once(0.)
             .chain(sections.iter().map(|(_, width)| {
@@ -262,7 +289,35 @@ pub(super) fn shapes(
             let (left, right) = (&sides[0], &sides[1]);
             let cap = segment(&top, left[0].0, right[0].0);
             let foot = segment(&bottom, left.last().unwrap().0, right.last().unwrap().0);
-            shapes.insert(*name, polygon(cap, right, foot, left, layout.gap));
+            let slots: &[(&str, f64)] = match *name {
+                "artists" => &[("extra_discoveries", 124.)],
+                "contexts" => &[("extra_returned", 84.), ("extra_unexpected", 84.)],
+                _ => &[],
+            };
+            let parts: Vec<_> = slots
+                .iter()
+                .copied()
+                .filter(|(slot, _)| daily_extras.contains(slot))
+                .collect();
+            if parts.is_empty() {
+                shapes.insert(*name, polygon(cap, right, foot, left, layout.gap));
+                continue;
+            }
+            let (mut current, mut cap) = (*name, cap);
+            let (mut left, mut right) = (left.clone(), right.clone());
+            let mut seam = HEIGHT - parts.iter().map(|(_, height)| height).sum::<f64>();
+            for (slot, height) in parts {
+                let (upper_left, lower_left) = split_side(&left, seam);
+                let (upper_right, lower_right) = split_side(&right, seam);
+                let edge = vec![lower_left[0], lower_right[0]];
+                shapes.insert(
+                    current,
+                    polygon(cap, &upper_right, edge.clone(), &upper_left, layout.gap),
+                );
+                (current, cap, left, right) = (slot, edge, lower_left, lower_right);
+                seam += height;
+            }
+            shapes.insert(current, polygon(cap, &right, foot, &left, layout.gap));
         }
         top = bottom;
     }

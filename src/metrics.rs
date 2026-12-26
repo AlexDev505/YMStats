@@ -29,6 +29,13 @@ impl Default for MetricsOptions {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MetricsDetails {
+    Standard,
+    DailyHighlights,
+    MonthlyDiscoveries,
+}
+
 type Counts<K = String> = BTreeMap<K, usize>;
 type Metadata = BTreeMap<String, Value>;
 type Credits = BTreeMap<String, BTreeMap<String, Option<String>>>;
@@ -262,6 +269,7 @@ struct Aggregates {
     daily: BTreeMap<NaiveDate, Day>,
     monthly: BTreeMap<NaiveDate, Month>,
     genres: GenreCounts,
+    track_genres: Option<BTreeMap<String, GenreCounts>>,
     missing_tracks: usize,
     missing_artists: usize,
     missing_albums: usize,
@@ -313,7 +321,7 @@ impl Aggregates {
                 json!({"title":row.title, "artists":names}),
             );
             self.track_editions
-                .insert(row.track, (row.available, row.key));
+                .insert(row.track.clone(), (row.available, row.key));
         }
         let genre_labels = row
             .album
@@ -322,6 +330,11 @@ impl Aggregates {
             .map(Vec::as_slice)
             .unwrap_or_default();
         self.genres.count(genre_labels);
+        if let Some(tracks) = &mut self.track_genres
+            && !genre_labels.is_empty()
+        {
+            tracks.entry(row.track).or_default().count(genre_labels);
+        }
         day.genres.count(genre_labels);
         month.genres.count(genre_labels);
         if let Some(album) = row.album {
@@ -469,12 +482,102 @@ impl Aggregates {
         Ok(output)
     }
 
+    fn highlight_track(&self, id: &str) -> Value {
+        let track = &self.track_info[id];
+        json!({
+            "track_id": id,
+            "title": track["title"],
+            "artists": track["artists"],
+            "entries": self.tracks[id],
+        })
+    }
+
+    fn daily_highlights(&self, db: &Connection, date: NaiveDate) -> Result<Value> {
+        if self.tracks.is_empty() {
+            return Ok(json!({}));
+        }
+        let mut previous_play =
+            db.prepare("SELECT MAX(date) FROM history_entries WHERE track_id=?1 AND date<?2")?;
+        let mut new_tracks = Counts::<&str>::new();
+        let mut returns = Vec::new();
+        for (id, &plays) in &self.tracks {
+            let previous: Option<NaiveDate> =
+                previous_play.query_row(params![id, date], |row| row.get(0))?;
+            if let Some(previous) = previous {
+                let gap = (date - previous).num_days();
+                if gap >= 30 && plays >= 3 {
+                    returns.push((gap, plays, Reverse(id)));
+                }
+            } else {
+                new_tracks.insert(id.as_str(), plays);
+            }
+        }
+        let new_artists: usize = db.query_row(
+            "SELECT COUNT(*) FROM (
+                 SELECT ta.artist_id FROM history_entries h
+                 JOIN track_artists ta ON ta.track_key=h.track_key
+                 WHERE ta.artist_id!='0' AND h.date<=?1
+                 GROUP BY ta.artist_id HAVING MIN(h.date)=?1
+             )",
+            [date],
+            |row| row.get(0),
+        )?;
+        let returned = returns.into_iter().max().map(|(gap, _, Reverse(id))| {
+            let mut item = self.highlight_track(id);
+            item["gap_days"] = json!(gap);
+            item
+        });
+        let top_new_tracks: Vec<_> = sorted(&new_tracks)
+            .into_iter()
+            .take(3)
+            .map(|(id, _)| self.highlight_track(id))
+            .collect();
+        Ok(json!({
+            "new_tracks": new_tracks.len(),
+            "new_artists": new_artists,
+            "top_new_tracks": top_new_tracks,
+            "returned": returned,
+            "unexpected": self.unexpected_track(),
+        }))
+    }
+
+    fn unexpected_track(&self) -> Option<Value> {
+        let known = self.genres.known;
+        if known < 20
+            || known < self.tracks.values().sum::<usize>().div_ceil(2)
+            || self.genres.labels.len() < 3
+        {
+            return None;
+        }
+        let (genre_plays, _, id, genre) = self
+            .track_genres
+            .as_ref()?
+            .iter()
+            .filter_map(|(id, genres)| {
+                let plays = self.tracks[id];
+                if genres.known < 3 || genres.known < plays.div_ceil(2) {
+                    return None;
+                }
+                let (share, _, Reverse(genre)) = genres
+                    .labels
+                    .iter()
+                    .map(|(genre, &count)| (self.genres.labels[genre], count, Reverse(genre)))
+                    .max()?;
+                (share <= known * 15 / 100).then_some((share, Reverse(plays), id, genre))
+            })
+            .min()?;
+        let mut item = self.highlight_track(id);
+        item["genre"] = json!(genre);
+        item["genre_share"] = json!(ratio(genre_plays, known));
+        Some(item)
+    }
+
     fn report(
         mut self,
         db: &Connection,
         archive_days: BTreeSet<NaiveDate>,
         opts: MetricsOptions,
-        include_monthly: bool,
+        details: MetricsDetails,
     ) -> Result<Value> {
         let total = self.tracks.values().sum();
         let days: Vec<_> = archive_days
@@ -495,7 +598,17 @@ impl Aggregates {
                     .report(*date, opts.limit)
             })
             .collect();
-        let mut output = self.long_term(db, &archive_days, opts, include_monthly)?;
+        let mut output = self.long_term(
+            db,
+            &archive_days,
+            opts,
+            details == MetricsDetails::MonthlyDiscoveries,
+        )?;
+        if details == MetricsDetails::DailyHighlights
+            && let Some(date) = opts.start_date.filter(|date| Some(*date) == opts.end_date)
+        {
+            output["daily_highlights"] = self.daily_highlights(db, date)?;
+        }
         output["period"] = json!({"start_date":opts.start_date, "end_date":opts.end_date});
         output["limit"] = json!(opts.limit);
         output["summary"] = json!({
@@ -581,13 +694,13 @@ impl Aggregates {
 
 /// Read an archive without modifying it. Date bounds are inclusive.
 pub fn compute_metrics(path: impl AsRef<Path>, options: MetricsOptions) -> Result<Value> {
-    compute_metrics_with_monthly(path, options, false)
+    compute_metrics_with_details(path, options, MetricsDetails::Standard)
 }
 
-pub(crate) fn compute_metrics_with_monthly(
+pub(crate) fn compute_metrics_with_details(
     path: impl AsRef<Path>,
     options: MetricsOptions,
-    include_monthly: bool,
+    details: MetricsDetails,
 ) -> Result<Value> {
     ensure!(options.limit > 0, "limit должен быть больше нуля");
     ensure!(
@@ -622,6 +735,7 @@ pub(crate) fn compute_metrics_with_monthly(
         .collect::<rusqlite::Result<_>>()?;
     let mut aggregates = Aggregates {
         wave_album_covers: options.include_all_contexts.then(BTreeMap::new),
+        track_genres: (details == MetricsDetails::DailyHighlights).then(BTreeMap::new),
         ..Default::default()
     };
     let mut query = db.prepare(
@@ -637,7 +751,7 @@ pub(crate) fn compute_metrics_with_monthly(
     )? {
         aggregates.add(row?, &credits, &genres);
     }
-    aggregates.report(&db, days, options, include_monthly)
+    aggregates.report(&db, days, options, details)
 }
 
 pub fn save_report(report: &Value, path: impl AsRef<Path>) -> Result<()> {
