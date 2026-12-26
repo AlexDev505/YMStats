@@ -140,6 +140,35 @@ async fn posters_use_six_distinct_sources_and_repeat_card_angles_with_the_seed()
 }
 
 #[tokio::test]
+async fn main_voices_rank_by_track_duration_and_show_missing_data() -> Result<()> {
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    let path = dir.path().join("history.sqlite3");
+    archive(&path)?;
+    let db = Connection::open(&path)?;
+    db.execute_batch(
+        "INSERT INTO artists VALUES ('long', 'Long set'), ('short', 'Short track'), ('unknown', 'No duration');
+         INSERT INTO track_artists VALUES ('1', 'short'), ('2', 'long'), ('3', 'unknown');
+         UPDATE tracks SET duration_ms=8100000 WHERE id='2';
+         UPDATE tracks SET duration_ms=NULL WHERE id='3';
+         INSERT INTO history_entries VALUES
+           ('short-again', '2026-12-09', '1', '1', NULL, NULL, '2026-12-09T02:00:00+00:00');",
+    )?;
+    drop(db);
+
+    let day = PosterRange::calendar(Period::Month, parse_date("2026-12-09")?)?;
+    let poster = render_poster(&path, day, PosterOptions::default()).await?;
+    let html = poster.html()?;
+    let (_, voices) = html.split_once(">Главные голоса</h2>").unwrap();
+    let (voices, _) = voices.split_once("</section>").unwrap();
+    assert!(voices.find("Long set").unwrap() < voices.find("Short track").unwrap());
+    assert!(voices.contains("2\u{a0}ч 15\u{a0}мин</strong>"));
+    assert!(voices.contains("1\u{a0}мин</strong>"));
+    assert!(voices.contains("—</strong>"));
+    assert!(voices.contains("По длительности треков"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn monthly_discoveries_count_first_plays_and_preserve_older_layouts() -> Result<()> {
     let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
     let path = dir.path().join("history.sqlite3");

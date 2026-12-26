@@ -228,6 +228,7 @@ body { margin: 0; padding: 2rem; }
   margin-top: .16em;
 }
 .ranking strong, .bars strong { font-size: calc(1.03em * var(--numbers-scale)); }
+.artists .ranking strong { max-inline-size: 6.5em; font-size: calc(.85em * var(--numbers-scale)); text-align: right; }
 .illustrated li { grid-template-columns: 1.35cqw 2.55cqw minmax(0, 1fr) auto; min-height: 3cqw; }
 .thumb { display: block; width: 100%; aspect-ratio: 1; border-radius: var(--thumbnail-radius); object-fit: cover; }
 .placeholder { background: repeating-linear-gradient(45deg, var(--accent) 0 15%, var(--paper) 15% 30%); }

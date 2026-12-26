@@ -302,11 +302,44 @@ fn card_turn((min, max): (f64, f64), rng: &mut StdRng) -> String {
     format!("{angle:.2}deg")
 }
 
+#[derive(Clone, Copy)]
+enum RankingValue {
+    Entries,
+    Duration,
+}
+
+impl RankingValue {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Entries => "Записи",
+            Self::Duration => "Время",
+        }
+    }
+
+    fn format(self, item: &Value) -> String {
+        match self {
+            Self::Entries => number(value(item, "entries")),
+            Self::Duration => {
+                let duration = item["track_duration_ms"].as_u64().unwrap_or_default();
+                let minutes = duration / 60_000;
+                match (duration, minutes / 60, minutes % 60) {
+                    (0, _, _) => "—".into(),
+                    (_, 0, 0) => "<\u{a0}1\u{a0}мин".into(),
+                    (_, 0, minutes) => format!("{minutes}\u{a0}мин"),
+                    (_, hours, 0) => format!("{hours}\u{a0}ч"),
+                    (_, hours, minutes) => format!("{hours}\u{a0}ч {minutes}\u{a0}мин"),
+                }
+            }
+        }
+    }
+}
+
 fn ranked(
     theme: &Theme,
     items: &[Value],
     field: &str,
     fallback: &str,
+    metric: RankingValue,
     mut illustrations: Option<(&Artwork, &mut StdRng)>,
 ) -> Result<String> {
     if items.is_empty() {
@@ -347,7 +380,7 @@ fn ranked(
                 ("thumb", image),
                 ("name", escape(name)),
                 ("detail", detail),
-                ("entries", number(value(item, "entries"))),
+                ("entries", escape(&metric.format(item))),
                 ("turn", turn),
                 ("title_length", name.chars().count().to_string()),
                 ("detail_length", subtitle.chars().count().to_string()),
@@ -358,6 +391,7 @@ fn ranked(
         "ranking.html",
         &vars([
             ("items", list),
+            ("metric", metric.label().into()),
             (
                 "classes",
                 if illustrations.is_some() {
@@ -673,6 +707,7 @@ impl Poster<'_> {
                         rows(&report["top_tracks"]),
                         "title",
                         "Трек без названия",
+                        RankingValue::Entries,
                         Some((&self.covers.0, &mut card_rng)),
                     )?,
                 ),
@@ -683,11 +718,12 @@ impl Poster<'_> {
                     "Главные голоса",
                     ranked(
                         theme,
-                        rows(&report["top_artists"]),
+                        rows(&report["top_artists_by_duration"]),
                         "name",
                         "Имя неизвестно",
+                        RankingValue::Duration,
                         None,
-                    )?,
+                    )? + &note(theme, "По длительности треков")?,
                 ),
             ),
             ("contexts", ("Откуда звучала музыка", contexts)),
@@ -709,6 +745,7 @@ impl Poster<'_> {
                         rows(&report["genres"]["top_genres"]),
                         "genre",
                         "Жанр неизвестен",
+                        RankingValue::Entries,
                         None,
                     )?,
                 ),
@@ -724,6 +761,7 @@ impl Poster<'_> {
                         rows(&report["top_albums"]),
                         "title",
                         "Альбом без названия",
+                        RankingValue::Entries,
                         None,
                     )?,
                 ),

@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -235,6 +236,7 @@ impl RowData {
 struct Aggregates {
     tracks: Counts,
     artists: Counts,
+    artist_durations: BTreeMap<String, u64>,
     albums: Counts,
     contexts: Counts,
     context_types: Counts<Option<String>>,
@@ -260,7 +262,8 @@ impl Aggregates {
         increment(&mut month.tracks, row.track.clone());
         increment(&mut self.tracks, row.track.clone());
 
-        if let Some(duration) = row.duration.filter(|duration| *duration > 0) {
+        let duration = row.duration.filter(|duration| *duration > 0);
+        if let Some(duration) = duration {
             day.duration += duration;
         } else {
             day.unknown_duration += 1;
@@ -270,6 +273,9 @@ impl Aggregates {
             for (id, name) in artists {
                 day.artists.insert(id.clone());
                 increment(&mut self.artists, id.clone());
+                if let Some(duration) = duration {
+                    *self.artist_durations.entry(id.clone()).or_default() += duration as u64;
+                }
                 self.artist_info
                     .entry(id.clone())
                     .or_insert_with(|| json!({"name":name}));
@@ -475,6 +481,19 @@ impl Aggregates {
             total,
             opts.limit
         ));
+        let duration_of = |id: &str| self.artist_durations.get(id).copied().unwrap_or_default();
+        let mut artists: Vec<_> = self.artists.iter().collect();
+        artists.sort_by_cached_key(|(id, count)| (Reverse(duration_of(id)), Reverse(**count), *id));
+        output["top_artists_by_duration"] = json!(
+            artists
+                .into_iter()
+                .take(opts.limit)
+                .map(|(id, _)| json!({
+                    "artist_id":id, "name":self.artist_info[id]["name"],
+                    "track_duration_ms":duration_of(id)
+                }))
+                .collect::<Vec<_>>()
+        );
         output["top_albums"] = json!(ranked(
             &self.albums,
             "album_id",
