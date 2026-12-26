@@ -32,12 +32,20 @@ const SECTIONS: [&str; 9] = [
     "months",
     "discoveries",
 ];
-const DAILY_OPTIONAL_SECTIONS: &[&str] = &[
+const OPTIONAL_SECTIONS: &[&str] = &[
     "extras",
     "extra_discoveries",
     "extra_returned",
     "extra_unexpected",
 ];
+
+fn optional_sections(period: Period) -> &'static [&'static str] {
+    match period {
+        Period::Day => OPTIONAL_SECTIONS,
+        Period::Week => &OPTIONAL_SECTIONS[1..],
+        _ => &[],
+    }
+}
 
 pub(super) type Vars = BTreeMap<String, String>;
 
@@ -462,8 +470,7 @@ impl Settings {
         }
         for (name, section) in &self.sections {
             ensure!(
-                SECTIONS.contains(&name.as_str())
-                    || DAILY_OPTIONAL_SECTIONS.contains(&name.as_str()),
+                SECTIONS.contains(&name.as_str()) || OPTIONAL_SECTIONS.contains(&name.as_str()),
                 "Неизвестный блок: {name}"
             );
             ensure!(
@@ -696,11 +703,7 @@ impl Theme {
             None => self.standard_template(name)?,
         };
         let rows = geometry::rows(period, true);
-        let optional = if period == Period::Day {
-            DAILY_OPTIONAL_SECTIONS
-        } else {
-            &[]
-        };
+        let optional = optional_sections(period);
         let (rows, extra_slots) = check_layout(&source, &geometry::names(rows), optional)
             .map(|extra_slots| (rows, extra_slots))
             .or_else(|error| {
@@ -727,11 +730,7 @@ impl Theme {
             .asset(&format!("templates/{name}"))?
             .context("Отсутствует штатная компоновка")?;
         let rows = geometry::rows(period, true);
-        let optional = if period == Period::Day {
-            DAILY_OPTIONAL_SECTIONS
-        } else {
-            &[]
-        };
+        let optional = optional_sections(period);
         let extra_slots = check_layout(&source, &geometry::names(rows), optional)
             .with_context(|| format!("Шаблон {name}"))?;
         Ok(LayoutTemplate {

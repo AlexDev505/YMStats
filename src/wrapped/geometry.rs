@@ -222,7 +222,8 @@ fn polygon(top: Vec<Point>, right: &[Point], bottom: Vec<Point>, left: &[Point],
 
 pub(super) fn shapes(
     rows: &[SectionRow],
-    daily_extras: &[&str],
+    period: Period,
+    extra_slots: &[&str],
     theme: &Settings,
     rng: &mut impl Rng,
 ) -> BTreeMap<&'static str, Vars> {
@@ -289,19 +290,33 @@ pub(super) fn shapes(
             let (left, right) = (&sides[0], &sides[1]);
             let cap = segment(&top, left[0].0, right[0].0);
             let foot = segment(&bottom, left.last().unwrap().0, right.last().unwrap().0);
-            let slots: &[(&str, f64)] = match *name {
-                "artists" => &[("extra_discoveries", 124.)],
-                "contexts" => &[("extra_returned", 84.), ("extra_unexpected", 84.)],
+            let slots: &[(&str, f64)] = match (period, *name) {
+                (Period::Day, "artists") => &[("extra_discoveries", 124.)],
+                (Period::Week, "genres") => &[("extra_discoveries", 202.)],
+                (Period::Day, "contexts") => &[("extra_returned", 84.), ("extra_unexpected", 84.)],
+                (Period::Week, "activity") => &[("extra_returned", 68.), ("extra_unexpected", 68.)],
                 _ => &[],
             };
-            let parts: Vec<_> = slots
+            let mut parts: Vec<_> = slots
                 .iter()
                 .copied()
-                .filter(|(slot, _)| daily_extras.contains(slot))
+                .filter(|(slot, _)| extra_slots.contains(slot))
                 .collect();
+            if period == Period::Week
+                && *name == "activity"
+                && let [(_, height)] = parts.as_mut_slice()
+            {
+                *height = 84.;
+            }
             if parts.is_empty() {
                 shapes.insert(*name, polygon(cap, right, foot, left, layout.gap));
                 continue;
+            }
+            if period == Period::Week && *name == "genres" {
+                shapes.insert(
+                    "week_genres_stack",
+                    polygon(cap.clone(), right, foot.clone(), left, layout.gap),
+                );
             }
             let (mut current, mut cap) = (*name, cap);
             let (mut left, mut right) = (left.clone(), right.clone());

@@ -1,0 +1,1 @@
+--week-genres-left:$left;--week-genres-top:$top;--week-genres-width:$width;--week-genres-height:$height;--week-genres-cut:polygon($outline);--week-genres-safe-left:$safe_left;--week-genres-safe-right:$safe_right;--week-genres-safe-top:$safe_top

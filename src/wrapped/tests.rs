@@ -169,6 +169,89 @@ async fn daily_highlights_fit_optional_theme_slot_and_use_archive_history() -> R
 }
 
 #[tokio::test]
+async fn weekly_highlights_use_the_full_range_and_the_first_play_after_a_break() -> Result<()> {
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
+    let path = dir.path().join("history.sqlite3");
+    archive(&path)?;
+    let db = Connection::open(&path)?;
+    for (id, genre, previous, plays) in [
+        ("return", "rock", Some("2026-10-29"), vec![10, 12, 15]),
+        ("short-break", "pop", Some("2026-11-11"), vec![10, 12, 15]),
+        ("jazz", "jazz", Some("2026-12-08"), vec![10, 12, 15]),
+        ("rock", "rock", Some("2026-12-08"), vec![11; 19]),
+        ("pop", "pop", Some("2026-12-08"), vec![14; 18]),
+        ("discovery", "pop", None, vec![9, 9, 15]),
+    ] {
+        db.execute("INSERT INTO tracks VALUES (?1, ?1, 180000)", [id])?;
+        db.execute("INSERT INTO artists VALUES (?1, ?1)", [id])?;
+        db.execute("INSERT INTO track_artists VALUES (?1, ?1)", [id])?;
+        db.execute("INSERT INTO album_genres VALUES (?1, ?2)", (id, genre))?;
+        if let Some(date) = previous {
+            db.execute(
+                "INSERT INTO history_entries VALUES (?1, ?2, ?1, ?1, ?1, NULL, ?2)",
+                (id, date),
+            )?;
+        }
+        for (play, day) in plays.into_iter().enumerate() {
+            let date = format!("2026-12-{day:02}");
+            db.execute(
+                "INSERT INTO history_entries VALUES (?1, ?2, ?3, ?3, ?3, NULL, ?2)",
+                (format!("{id}-{play}"), date, id),
+            )?;
+        }
+    }
+    let range = PosterRange::rolling_week(parse_date("2026-12-15")?)?;
+    let render = async |options| render_poster(&path, range, options).await;
+    let stock = render(PosterOptions::default()).await?;
+    assert_eq!(stock.warning(), None);
+    let html = stock.html()?;
+    assert_eq!(html.matches("class=\"tile extra-tile ").count(), 3);
+    assert!(html.contains("<strong>3</strong> новых трека"));
+    assert!(html.contains("class=\"ranking discovery-tracks\""));
+    assert!(html.contains("Перерыв 42\u{a0}дн. · 3\u{a0}просл."));
+    assert!(html.contains("Редкий жанр: jazz (6,1%) · 3\u{a0}просл."));
+
+    let themes = dir.path().join("themes");
+    let theme = themes.join("custom");
+    let templates = theme.join("templates");
+    fs::create_dir_all(&templates)?;
+    fs::write(theme.join("theme.json"), r#"{"name":"Custom"}"#)?;
+    let layout = templates.join("layout-week.html");
+    let options = PosterOptions {
+        style: "custom",
+        themes_dir: Some(&themes),
+        ..Default::default()
+    };
+    fs::write(
+        &layout,
+        "$cover $tracks $artists $activity $genres $contexts",
+    )?;
+    let legacy = render(options).await?;
+    assert_eq!(legacy.warning(), None);
+    assert!(!legacy.html()?.contains("class=\"tile extra-tile "));
+
+    fs::write(
+        &layout,
+        "$cover $extra_unexpected $tracks $artists $activity $genres $contexts",
+    )?;
+    let named = render(options).await?;
+    assert_eq!(named.warning(), None);
+    let named = named.html()?;
+    assert_eq!(named.matches("class=\"tile extra-tile ").count(), 1);
+    assert!(
+        named
+            .find("class=\"tile extra-tile extra_unexpected ")
+            .unwrap()
+            < named.find("class=\"tile tracks ").unwrap()
+    );
+
+    db.execute("DELETE FROM history_entries WHERE id='return-0'", [])?;
+    let without_return = render(PosterOptions::default()).await?.html()?;
+    assert!(!without_return.contains("class=\"tile extra-tile extra_returned "));
+    Ok(())
+}
+
+#[tokio::test]
 async fn rolling_week_includes_both_dates_and_preserves_day_order() -> Result<()> {
     let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR"))?;
     let path = dir.path().join("history.sqlite3");

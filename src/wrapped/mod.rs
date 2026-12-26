@@ -754,8 +754,8 @@ struct Poster<'a> {
 }
 
 impl Poster<'_> {
-    fn daily_extras(&self, slots: &[&str]) -> Result<Vec<(&'static str, String)>> {
-        let highlights = &self.report["daily_highlights"];
+    fn extra_cards(&self, slots: &[&str]) -> Result<Vec<(&'static str, String)>> {
+        let highlights = &self.report["period_highlights"];
         let mut cards = Vec::new();
         let grouped = slots.contains(&"extras");
         let requested = |slot| grouped || slots.contains(&slot);
@@ -1056,7 +1056,7 @@ impl Poster<'_> {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut settings = theme.settings.clone();
         settings.resolve(&mut rng);
-        let cards = self.daily_extras(&layout.extra_slots)?;
+        let cards = self.extra_cards(&layout.extra_slots)?;
         let grouped = layout.extra_slots.contains(&"extras") && !cards.is_empty();
         let mut extras: Vec<_> = if grouped {
             vec![(
@@ -1080,10 +1080,18 @@ impl Poster<'_> {
         let contents = self.sections(seed, &names)?;
         let mut shapes = geometry::shapes(
             rows,
+            period,
             if grouped { &[] } else { &extra_names },
             &settings,
             &mut rng,
         );
+        let mut poster_style = theme.render("poster-style.txt", &settings.poster_vars())?;
+        if !layout.custom_positioning
+            && let Some(stack) = shapes.remove("week_genres_stack")
+        {
+            poster_style.push(';');
+            poster_style.push_str(&theme.render("week-genres-stack-style.txt", &stack)?);
+        }
         let mut appearances = geometry::appearances(&names, &settings, &mut rng);
         appearances.extend(geometry::appearances(&extra_names, &settings, &mut rng));
         names.extend(extra_names);
@@ -1153,10 +1161,7 @@ impl Poster<'_> {
             ("layout", html),
             ("positioning", positioning.into()),
             ("body_class", String::new()),
-            (
-                "style",
-                escape(&theme.render("poster-style.txt", &settings.poster_vars())?),
-            ),
+            ("style", escape(&poster_style)),
         ]))
     }
 }
@@ -1202,7 +1207,7 @@ pub async fn render_poster(
                 include_all_contexts: true,
             },
             match period {
-                Period::Day => MetricsDetails::DailyHighlights,
+                Period::Day | Period::Week => MetricsDetails::PeriodHighlights,
                 Period::Month => MetricsDetails::MonthlyDiscoveries,
                 _ => MetricsDetails::Standard,
             },
@@ -1222,7 +1227,7 @@ pub async fn render_poster(
                 .map(|source| source.id.clone()),
         );
         tracks.extend(["returned", "unexpected"].into_iter().filter_map(|kind| {
-            report["daily_highlights"][kind]["track_id"]
+            report["period_highlights"][kind]["track_id"]
                 .as_str()
                 .map(str::to_owned)
         }));

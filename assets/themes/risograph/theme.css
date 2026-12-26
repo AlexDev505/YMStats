@@ -36,6 +36,8 @@
     "cover cover cover cover cover tracks tracks tracks tracks activity activity activity"
     "artists artists artists genres genres genres contexts contexts contexts contexts contexts contexts";
 }
+.week .press-layout > .week-genres-stack { grid-area: genres; }
+.week .press-layout > .week-contexts-stack { grid-area: contexts; }
 .month .press-layout {
   grid-template-areas:
     "cover cover cover cover tracks tracks tracks tracks contexts contexts contexts contexts"

@@ -32,7 +32,7 @@ impl Default for MetricsOptions {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MetricsDetails {
     Standard,
-    DailyHighlights,
+    PeriodHighlights,
     MonthlyDiscoveries,
 }
 
@@ -492,19 +492,30 @@ impl Aggregates {
         })
     }
 
-    fn daily_highlights(&self, db: &Connection, date: NaiveDate) -> Result<Value> {
+    fn period_highlights(
+        &self,
+        db: &Connection,
+        start: NaiveDate,
+        end: NaiveDate,
+    ) -> Result<Value> {
         if self.tracks.is_empty() {
             return Ok(json!({}));
         }
         let mut previous_play =
             db.prepare("SELECT MAX(date) FROM history_entries WHERE track_id=?1 AND date<?2")?;
+        let mut first_plays = BTreeMap::new();
+        for (&date, day) in &self.daily {
+            for id in &day.tracks {
+                first_plays.entry(id.as_str()).or_insert(date);
+            }
+        }
         let mut new_tracks = Counts::<&str>::new();
         let mut returns = Vec::new();
         for (id, &plays) in &self.tracks {
             let previous: Option<NaiveDate> =
-                previous_play.query_row(params![id, date], |row| row.get(0))?;
+                previous_play.query_row(params![id, start], |row| row.get(0))?;
             if let Some(previous) = previous {
-                let gap = (date - previous).num_days();
+                let gap = (first_plays[id.as_str()] - previous).num_days();
                 if gap >= 30 && plays >= 3 {
                     returns.push((gap, plays, Reverse(id)));
                 }
@@ -516,10 +527,10 @@ impl Aggregates {
             "SELECT COUNT(*) FROM (
                  SELECT ta.artist_id FROM history_entries h
                  JOIN track_artists ta ON ta.track_key=h.track_key
-                 WHERE ta.artist_id!='0' AND h.date<=?1
-                 GROUP BY ta.artist_id HAVING MIN(h.date)=?1
+                 WHERE ta.artist_id!='0' AND h.date<=?2
+                 GROUP BY ta.artist_id HAVING MIN(h.date)>=?1
              )",
-            [date],
+            params![start, end],
             |row| row.get(0),
         )?;
         let returned = returns.into_iter().max().map(|(gap, _, Reverse(id))| {
@@ -604,10 +615,10 @@ impl Aggregates {
             opts,
             details == MetricsDetails::MonthlyDiscoveries,
         )?;
-        if details == MetricsDetails::DailyHighlights
-            && let Some(date) = opts.start_date.filter(|date| Some(*date) == opts.end_date)
+        if details == MetricsDetails::PeriodHighlights
+            && let Some((start, end)) = opts.start_date.zip(opts.end_date)
         {
-            output["daily_highlights"] = self.daily_highlights(db, date)?;
+            output["period_highlights"] = self.period_highlights(db, start, end)?;
         }
         output["period"] = json!({"start_date":opts.start_date, "end_date":opts.end_date});
         output["limit"] = json!(opts.limit);
@@ -735,7 +746,7 @@ pub(crate) fn compute_metrics_with_details(
         .collect::<rusqlite::Result<_>>()?;
     let mut aggregates = Aggregates {
         wave_album_covers: options.include_all_contexts.then(BTreeMap::new),
-        track_genres: (details == MetricsDetails::DailyHighlights).then(BTreeMap::new),
+        track_genres: (details == MetricsDetails::PeriodHighlights).then(BTreeMap::new),
         ..Default::default()
     };
     let mut query = db.prepare(

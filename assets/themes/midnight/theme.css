@@ -32,6 +32,13 @@
 }
 :is(.day:has(.extras), .day .day-artists-stack:has(> .extra_discoveries)) .artists .night-ledger-head { padding-block: .2cqw; }
 :is(.day:has(.extras), .day .day-artists-stack:has(> .extra_discoveries)) .artists .night-entry { min-height: 2.08cqw; }
+.week-genres-stack:has(> .extra_discoveries) .genres .night-ledger-head { padding-block: .16cqw; }
+.week-genres-stack:has(> .extra_discoveries) > .genres {
+  --padding-y: .95cqw;
+  --heading-size: 2.2cqw;
+}
+.week-genres-stack:has(> .extra_discoveries) .genres .night-entry { padding-block: .12cqw; }
+.week-genres-stack:has(> .extra_discoveries) .genres .night-count { padding-block: .08cqw; }
 .year :is(.tracks, .artists, .albums) .night-ledger-head { padding-block: .16cqw; }
 .year :is(.artists, .albums) { --padding-y: 1.05cqw; }
 .year .albums .ranking { --rank-name-size: .9em; }

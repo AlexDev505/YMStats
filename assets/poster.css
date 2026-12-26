@@ -57,18 +57,47 @@ body { margin: 0; padding: 2rem; }
   grid-template-rows: calc((100% - var(--gap)) / 2) minmax(0, 1fr) 7.75cqw;
 }
 .positioning-template.day > .extras { grid-column: 1 / -1; }
-.positioning-template.day :is(.day-artists-stack, .day-contexts-stack) {
+.positioning-template :is(.day-artists-stack, .day-contexts-stack, .week-activity-stack, .week-genres-stack, .week-contexts-stack) {
   display: flex;
   flex-direction: column;
   gap: var(--gap);
   min-width: 0;
   min-height: 0;
 }
-.positioning-template.day :is(.day-artists-stack, .day-contexts-stack) > :is(.artists, .contexts) {
+.positioning-template :is(.day-artists-stack, .day-contexts-stack, .week-activity-stack, .week-genres-stack, .week-contexts-stack) > :is(.artists, .activity, .genres, .contexts) {
   flex: 1 1 0;
 }
 .positioning-template.day .day-artists-stack > .extra-tile { flex: 0 0 calc(7.75cqw - var(--gap)); }
+.positioning-template.week .week-genres-stack > .extra-tile { flex: 0 0 auto; }
+.positioning-generated.week .week-genres-stack:has(> .extra_discoveries) {
+  position: absolute;
+  inset: var(--week-genres-top) auto auto var(--week-genres-left);
+  width: var(--week-genres-width);
+  height: var(--week-genres-height);
+  clip-path: var(--week-genres-cut);
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: var(--gap);
+}
+.positioning-generated.week .week-genres-stack:has(> .extra_discoveries) > .tile {
+  --stack-safe-top: 0cqw;
+  position: relative;
+  inset: auto;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  padding:
+    max(calc(var(--padding-y) * var(--padding-scale)), calc(var(--stack-safe-top) + .55cqw))
+    max(calc(var(--padding-x) * var(--padding-scale)), calc(var(--week-genres-safe-right) + .55cqw))
+    max(calc(var(--padding-y) * var(--padding-scale)), .55cqw)
+    max(calc(var(--padding-x) * var(--padding-scale)), calc(var(--week-genres-safe-left) + .55cqw));
+}
+.positioning-generated.week .week-genres-stack:has(> .extra_discoveries) > .genres {
+  --stack-safe-top: var(--week-genres-safe-top);
+}
 .positioning-template.day .day-contexts-stack > .extra-tile { flex: 0 0 calc(5.25cqw - var(--gap)); }
+.positioning-template.week :is(.week-activity-stack, .week-contexts-stack) > .extra-tile { flex: 0 0 calc(4.25cqw - var(--gap)); }
+.positioning-template.week .week-activity-stack:not(:has(> .extra_returned ~ .extra_unexpected)) > .extra-tile { flex-basis: calc(5.25cqw - var(--gap)); }
 .tile::before, .tile::after {
   content: "";
   position: absolute;
@@ -334,8 +363,60 @@ body { margin: 0; padding: 2rem; }
 
 .week .ranking li { min-height: 3.3cqw; }
 .week .illustrated li { grid-template-columns: 1.35cqw 2.85cqw minmax(0, 1fr) auto; }
-.week .column { height: 13cqw; }
 .week .bars li { margin-bottom: .78cqw; }
+.week .activity:has(> :is(.column-chart, .bars)) {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+.week .activity .column-chart { min-height: 0; }
+.week .activity .column-chart li {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.week .activity .column-chart :is(.column, .tide-channel) { height: auto; min-height: 0; }
+.week .activity > .bars {
+  display: grid;
+  grid-auto-rows: minmax(min-content, 1fr);
+  align-items: center;
+}
+.week-activity-stack:has(> .extra-tile) > .activity {
+  --padding-y: .65cqw;
+  --padding-x: 1.8cqw;
+  --heading-size: 2.05cqw;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: .3cqw .55cqw;
+}
+.week-activity-stack:has(> .extra-tile) .activity h2 { margin: 0; }
+.week-activity-stack:has(> .extra-tile) .activity .note {
+  max-width: 7.6cqw;
+  margin: 0;
+  font-size: .79em;
+  line-height: 1.1;
+  text-align: right;
+  align-self: center;
+}
+.week-activity-stack:has(> .extra-tile) .activity > :is(.column-chart, .bars, .empty) { grid-column: 1 / -1; }
+.week-activity-stack:has(> .extra-tile) .activity .column-chart { margin-top: .75cqw; }
+.week-activity-stack:has(> .extra-tile) .activity .column-chart li { line-height: 1.04; }
+.week-activity-stack:has(> .extra-tile) .activity :is(.column, .tide-channel) { margin-block: .12cqw; }
+.week .genres, .week .genres > .night-ledger {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.week .genres :is(.ranking, .night-ledger) { flex: 1 1 0; }
+.week .genres .ranking {
+  display: grid;
+  grid-auto-rows: minmax(min-content, 1fr);
+  min-height: 0;
+}
+.week .genres .ranking li { min-height: 0; }
+.week-genres-stack:has(> .extra_discoveries) > .genres {
+  --padding-y: 1.4cqw;
+  --heading-size: 2.45cqw;
+}
+.week-genres-stack:has(> .extra_discoveries) .genres h2 { margin-bottom: .65cqw; }
 
 .day .tile { --padding-y: 2.8cqw; --padding-x: 3.25cqw; --title-size: 5.3cqw; --heading-size: 3.2cqw; }
 .day .illustrated li { grid-template-columns: 1.65cqw 3.1cqw minmax(0, 1fr) auto; min-height: 3.6cqw; }
@@ -348,32 +429,32 @@ body { margin: 0; padding: 2rem; }
 
 .day:has(.extras):is(.positioning-generated, .theme-risograph) :is(.artists, .contexts),
 .day .day-artists-stack:has(> .extra_discoveries) > .artists,
-.day .day-contexts-stack:has(> .extra-tile) > .contexts {
+:is(.day-contexts-stack, .week-contexts-stack):has(> .extra-tile) > .contexts {
   --padding-y: 1.35cqw;
   --heading-size: 2.75cqw;
 }
 .day:has(.extras):is(.positioning-generated, .theme-risograph) :is(.artists, .contexts) h2,
 .day .day-artists-stack:has(> .extra_discoveries) > .artists h2,
-.day .day-contexts-stack:has(> .extra-tile) > .contexts h2 {
+:is(.day-contexts-stack, .week-contexts-stack):has(> .extra-tile) > .contexts h2 {
   margin-bottom: .65cqw;
 }
-:is(.day.positioning-generated:has(.extras), .day .day-contexts-stack:has(> .extra-tile)) .context-grid { gap: 1.15cqw; }
-:is(.day.positioning-generated:has(.extras), .day .day-contexts-stack:has(> .extra-tile)) .contexts .sources { row-gap: .48cqw; }
-:is(.day.positioning-generated:has(.extras), .day .day-contexts-stack:has(> .extra-tile)) .contexts .sources li {
+:is(.day.positioning-generated:has(.extras), .day-contexts-stack:has(> .extra-tile), .week-contexts-stack:has(> .extra-tile)) .context-grid { gap: 1.15cqw; }
+:is(.day.positioning-generated:has(.extras), .day-contexts-stack:has(> .extra-tile), .week-contexts-stack:has(> .extra-tile)) .contexts .sources { row-gap: .48cqw; }
+:is(.day.positioning-generated:has(.extras), .day-contexts-stack:has(> .extra-tile), .week-contexts-stack:has(> .extra-tile)) .contexts .sources li {
   grid-template-columns: 2.75cqw minmax(0, 1fr) auto;
 }
-:is(.day.positioning-generated:has(.extras), .day .day-contexts-stack:has(> .extra-tile)) .contexts .bars li { margin-bottom: .43cqw; }
-.day-contexts-stack:has(> .extra_returned):has(> .extra_unexpected) > .contexts {
+:is(.day.positioning-generated:has(.extras), .day-contexts-stack:has(> .extra-tile), .week-contexts-stack:has(> .extra-tile)) .contexts .bars li { margin-bottom: .43cqw; }
+:is(.day-contexts-stack, .week-contexts-stack):has(> .extra_returned):has(> .extra_unexpected) > .contexts {
   --padding-y: .95cqw;
   --heading-size: 2.45cqw;
 }
-.day-contexts-stack:has(> .extra_returned):has(> .extra_unexpected) .contexts h2 { margin-bottom: .48cqw; }
-.day-contexts-stack:has(> .extra_returned):has(> .extra_unexpected) .contexts .bars li {
+:is(.day-contexts-stack, .week-contexts-stack):has(> .extra_returned):has(> .extra_unexpected) .contexts h2 { margin-bottom: .48cqw; }
+:is(.day-contexts-stack, .week-contexts-stack):has(> .extra_returned):has(> .extra_unexpected) .contexts .bars li {
   margin-bottom: .22cqw;
   row-gap: .08cqw;
   line-height: 1.06;
 }
-.day-contexts-stack:has(> .extra_returned):has(> .extra_unexpected) .contexts .bars span { font-size: 1em; }
+:is(.day-contexts-stack, .week-contexts-stack):has(> .extra_returned):has(> .extra_unexpected) .contexts .bars span { font-size: 1em; }
 
 .poster .tile:is(.extras, .extra-tile) {
   --padding-y: .5cqw;
@@ -435,6 +516,50 @@ body { margin: 0; padding: 2rem; }
 .extra-discoveries .discovery-tracks b { font-size: min(1em, var(--discovery-fit)); }
 .extra-discoveries .discovery-tracks small { font-size: min(.87em, var(--discovery-fit)); margin: 0; }
 .extra-discoveries .discovery-tracks small::before { content: " ·\00a0"; }
+
+.week .extra-tile .extra-card { padding: .3cqw .7cqw; }
+.week .extra-tile .extra-card h2 { font-size: calc(1.05cqw * var(--heading-scale)); }
+.week .tile.extra_discoveries { --padding-x: .8cqw; }
+.week .extra-tile .extra-discoveries { padding-inline: .4cqw; }
+.week .extra-discoveries:has(> .discovery-tracks) {
+  grid-template-columns: minmax(0, 6.6cqw) minmax(0, 1fr);
+  gap: .55cqw;
+}
+.week .extra-discovery-labels { container-type: inline-size; }
+.week .extra-tile .extra-discovery-labels h2 {
+  font-size: min(calc(1em * var(--heading-scale)), 12cqi);
+  margin-bottom: .4em;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.week .extra-discovery-counts { gap: .2em; }
+.week .extra-discoveries .discovery-tracks li { min-height: 0; font-size: .92em; }
+.week .extra-discoveries .discovery-tracks :is(b, small) { display: block; line-height: 1.06; }
+.week .extra-discoveries .discovery-tracks b {
+  font-size: min(1em, calc(265cqi / max(1, var(--card-title-length))));
+}
+.week .extra-discoveries .discovery-tracks small {
+  margin-top: .13em;
+  font-size: min(.88em, calc(240cqi / max(1, var(--card-detail-length))));
+}
+.week .extra-discoveries .discovery-tracks small::before { content: none; }
+.week .extra-tile .extra-track {
+  grid-template-columns: minmax(0, .82fr) minmax(0, 1.18fr);
+  grid-template-areas: "heading facts" "track track";
+  row-gap: .14cqw;
+  padding-block: .2cqw;
+}
+.week .extra-tile .extra-track h2 { grid-area: heading; }
+.week .extra-tile .extra-track-row { grid-area: track; grid-template-columns: 1.65cqw minmax(0, 1fr); }
+.week .extra-tile .extra-track-copy {
+  line-height: 1;
+  --extra-track-fit: calc(330cqi / max(1, var(--extra-title-length) + var(--extra-artist-length)));
+}
+.week .extra-tile .extra-track-copy p { display: inline; line-height: 1; }
+.week .extra-tile .extra-track-title { font-size: min(1em, var(--extra-track-fit)); }
+.week .extra-tile .extra-track-artists { font-size: min(.86em, var(--extra-track-fit)); }
+.week .extra-tile .extra-track-artists:not(:empty)::before { content: " ·\00a0"; }
+.week .extra-tile .extra-track-facts { grid-area: facts; font-size: .8em; line-height: 1.09; }
 
 .year .tile { --padding-y: 1.65cqw; --title-size: 3.25cqw; --heading-size: 2.45cqw; }
 .year .cover h1 { max-width: none; }
